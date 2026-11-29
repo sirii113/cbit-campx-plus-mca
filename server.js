@@ -15,6 +15,8 @@ import {
   updateUserPasswordByIdentifier,
   saveMarksState,
   getMarksState,
+  getMarksByStudent,
+  getMarksByCourse,
   saveSeniorsState,
   getSeniorsState,
   getAuthorizedPinsList,
@@ -23,7 +25,9 @@ import {
   upsertSecurityPinRecord,
   getNoticesList,
   addNotice,
-  deleteNoticeById
+  deleteNoticeById,
+  exportFullBackup,
+  restoreFullBackup
 } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -54,6 +58,31 @@ function verifyPassword(plainText, storedValue) {
 }
 
 const ADMIN_DB_KEY = process.env.ADMIN_DB_KEY || 'CBIT-HOD-ADMIN';
+const AUTH_SECRET = process.env.AUTH_SECRET || 'CBIT-MCA-R25-HMAC-SECRET';
+
+function signAuthToken(user) {
+  const payload = {
+    id: user.id || user.email || user.rollNo,
+    role: user.role || 'student',
+    email: user.email || '',
+    exp: Date.now() + 24 * 60 * 60 * 1000
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', AUTH_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyAuthToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', AUTH_SECRET).update(body).digest('base64url');
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
+  const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  if (!parsed || (parsed.exp && Date.now() > parsed.exp)) return null;
+  return parsed;
+}
 
 // 1. Health endpoint
 app.get('/api/health', (req, res) => {
@@ -106,10 +135,12 @@ app.post('/api/realtime/register', async (req, res) => {
       });
     }
     const totalRegistered = await insertUser(newUser);
+    const token = signAuthToken(newUser);
     res.json({
       success: true,
       message: 'New user account successfully accepted and registered in SQL Database',
       userId: newUser.id,
+      token,
       totalRegistered
     });
   } catch (error) {
@@ -164,6 +195,25 @@ app.get('/api/realtime/marks', async (req, res) => {
   try {
     const data = await getMarksState();
     res.json({ success: true, meta: data.meta, marks: data.marks });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 7b. Indexed SQL Queries for Student & Course Marks
+app.get('/api/realtime/marks/student/:rollNo', async (req, res) => {
+  try {
+    const courses = await getMarksByStudent(req.params.rollNo);
+    res.json({ success: true, rollNo: req.params.rollNo, courses });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.get('/api/realtime/marks/course/:courseCode', async (req, res) => {
+  try {
+    const students = await getMarksByCourse(req.params.courseCode);
+    res.json({ success: true, courseCode: req.params.courseCode, students });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -234,10 +284,20 @@ app.post('/api/realtime/verify-login', async (req, res) => {
     }
 
     const { password: _p, passwordHash: _ph, ...safeUser } = match;
-    return res.json({ success: true, found: true, valid: true, user: safeUser });
+    const token = signAuthToken(safeUser);
+    return res.json({ success: true, found: true, valid: true, token, user: safeUser });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+app.get('/api/realtime/verify-token', (req, res) => {
+  const token = (req.headers['x-cbit-auth-token'] || '').trim();
+  const decoded = verifyAuthToken(token);
+  if (!decoded) {
+    return res.status(401).json({ success: false, valid: false, error: 'Invalid or expired session token.' });
+  }
+  res.json({ success: true, valid: true, session: decoded });
 });
 
 // 9. Staff Security PIN Management (Persisted in SQL + CSV)
@@ -392,6 +452,33 @@ app.delete('/api/realtime/notices/:id', async (req, res) => {
     const { id } = req.params;
     const count = await deleteNoticeById(id);
     res.json({ success: true, count });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 13. Full SQL Database Backup & Restore (Admin/HoD Only)
+app.get('/api/realtime/backup', async (req, res) => {
+  try {
+    const providedKey = (req.headers['x-cbit-admin-key'] || '').trim();
+    if (providedKey !== ADMIN_DB_KEY) {
+      return res.status(403).json({ success: false, error: '⛔ Access Denied: Admin key required for full DB backup.' });
+    }
+    const backup = await exportFullBackup();
+    res.json({ success: true, backup });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/restore', async (req, res) => {
+  try {
+    const providedKey = (req.headers['x-cbit-admin-key'] || '').trim();
+    if (providedKey !== ADMIN_DB_KEY) {
+      return res.status(403).json({ success: false, error: '⛔ Access Denied: Admin key required for DB restore.' });
+    }
+    await restoreFullBackup(req.body.backup || req.body);
+    res.json({ success: true, message: 'Full SQL database restored successfully.' });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

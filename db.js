@@ -103,6 +103,16 @@ export async function initDb() {
       marks_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS student_marks (
+      student_roll TEXT NOT NULL,
+      course_code TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (student_roll, course_code)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_student_marks_roll ON student_marks (student_roll)`,
+    `CREATE INDEX IF NOT EXISTS idx_student_marks_course ON student_marks (course_code)`,
     `CREATE TABLE IF NOT EXISTS seniors_state (
       id TEXT PRIMARY KEY,
       seniors_json TEXT NOT NULL,
@@ -357,11 +367,88 @@ export async function updateUserPasswordByIdentifier(cleanEmail, hashedPassword,
 
 export async function saveMarksState(marksData, meta) {
   const now = meta?.serverTimestamp || new Date().toISOString();
-  await execute(
-    `INSERT INTO marks_state (id, meta_json, marks_json, updated_at) VALUES ('current', ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET meta_json = excluded.meta_json, marks_json = excluded.marks_json, updated_at = excluded.updated_at`,
-    [JSON.stringify(meta || { serverTimestamp: now }), JSON.stringify(marksData || {}), now]
+  const updatedBy = meta?.updatedBy || 'Faculty Member';
+  const safeMarks = marksData || {};
+
+  if (isPostgres) {
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO marks_state (id, meta_json, marks_json, updated_at) VALUES ('current', $1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET meta_json = excluded.meta_json, marks_json = excluded.marks_json, updated_at = excluded.updated_at`,
+        [JSON.stringify(meta || { serverTimestamp: now }), JSON.stringify(safeMarks), now]
+      );
+      for (const [roll, coursesMap] of Object.entries(safeMarks)) {
+        if (!coursesMap || typeof coursesMap !== 'object') continue;
+        for (const [courseCode, rowObj] of Object.entries(coursesMap)) {
+          await client.query(
+            `INSERT INTO student_marks (student_roll, course_code, data_json, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (student_roll, course_code) DO UPDATE SET
+               data_json = excluded.data_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+            [roll, courseCode, JSON.stringify(rowObj), updatedBy, now]
+          );
+        }
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  sqliteDb.exec('BEGIN');
+  try {
+    await execute(
+      `INSERT INTO marks_state (id, meta_json, marks_json, updated_at) VALUES ('current', ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET meta_json = excluded.meta_json, marks_json = excluded.marks_json, updated_at = excluded.updated_at`,
+      [JSON.stringify(meta || { serverTimestamp: now }), JSON.stringify(safeMarks), now]
+    );
+    const stmt = sqliteDb.prepare(
+      `INSERT INTO student_marks (student_roll, course_code, data_json, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (student_roll, course_code) DO UPDATE SET
+         data_json = excluded.data_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+    );
+    for (const [roll, coursesMap] of Object.entries(safeMarks)) {
+      if (!coursesMap || typeof coursesMap !== 'object') continue;
+      for (const [courseCode, rowObj] of Object.entries(coursesMap)) {
+        stmt.run(roll, courseCode, JSON.stringify(rowObj), updatedBy, now);
+      }
+    }
+    sqliteDb.exec('COMMIT');
+  } catch (err) {
+    sqliteDb.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export async function getMarksByStudent(rollNo) {
+  const rows = await queryAll(
+    'SELECT course_code AS "courseCode", data_json AS "dataJson", updated_by AS "updatedBy", updated_at AS "updatedAt" FROM student_marks WHERE UPPER(student_roll) = ?',
+    [String(rollNo).trim().toUpperCase()]
   );
+  const courses = {};
+  for (const r of rows) {
+    courses[r.courseCode] = JSON.parse(r.dataJson);
+  }
+  return courses;
+}
+
+export async function getMarksByCourse(courseCode) {
+  const rows = await queryAll(
+    'SELECT student_roll AS "studentRoll", data_json AS "dataJson", updated_by AS "updatedBy", updated_at AS "updatedAt" FROM student_marks WHERE UPPER(course_code) = ?',
+    [String(courseCode).trim().toUpperCase()]
+  );
+  const students = {};
+  for (const r of rows) {
+    students[r.studentRoll] = JSON.parse(r.dataJson);
+  }
+  return students;
 }
 
 export async function getMarksState() {
@@ -461,4 +548,42 @@ export async function deleteNoticeById(id) {
   await execute('DELETE FROM notices WHERE id = ?', [id]);
   const cnt = await queryOne('SELECT COUNT(*) AS cnt FROM notices');
   return Number(cnt?.cnt || 0);
+}
+
+export async function exportFullBackup() {
+  return {
+    exportedAt: new Date().toISOString(),
+    engine: getDbInfo().engine,
+    users: await getAllSafeUsers(),
+    marks: await getMarksState(),
+    seniors: await getSeniorsState(),
+    notices: await getNoticesList(),
+    logins: await getLogins(200),
+    authorizedPins: await getAuthorizedPinsList(),
+    securityPins: await getSecurityPinRecords()
+  };
+}
+
+export async function restoreFullBackup(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    throw new Error('Invalid backup payload.');
+  }
+  if (snapshot.marks?.marks) {
+    await saveMarksState(snapshot.marks.marks, snapshot.marks.meta || {});
+  }
+  if (Array.isArray(snapshot.seniors)) {
+    await saveSeniorsState(snapshot.seniors, 'Admin Restore');
+  }
+  if (Array.isArray(snapshot.notices)) {
+    for (const n of snapshot.notices) {
+      if (n?.title) await addNotice(n);
+    }
+  }
+  if (Array.isArray(snapshot.securityPins)) {
+    for (const sp of snapshot.securityPins) {
+      if (sp?.pin) await upsertSecurityPinRecord(sp, false);
+    }
+    writeSecurityPinsCsv(await getSecurityPinRecords());
+  }
+  return true;
 }
