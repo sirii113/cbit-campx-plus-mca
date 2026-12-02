@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { computeStudentRisk } from '../../utils/calculations';
 import { 
@@ -16,10 +16,19 @@ import {
 } from 'lucide-react';
 
 export const RiskPredictorEWS = () => {
-  const { students, marksData, selectedCourseCode, selectedCourse, showToast } = useApp();
+  const { students, marksData, selectedCourseCode, selectedCourse, showToast, currentUser } = useApp();
   const [filterTier, setFilterTier] = useState('all'); // 'all' | 'critical' | 'moderate' | 'safe'
   const [selectedActionStudent, setSelectedActionStudent] = useState(null);
   const [actionType, setActionType] = useState('remedial'); // 'remedial' | 'parent' | 'mentor'
+  const [mentorNotes, setMentorNotes] = useState('');
+  const [remedialLog, setRemedialLog] = useState([]);
+
+  useEffect(() => {
+    fetch('/api/realtime/remedial')
+      .then(r => r.json())
+      .then(d => { if (d?.success && Array.isArray(d.actions)) setRemedialLog(d.actions); })
+      .catch(() => {});
+  }, []);
 
   // Compute risk profile for every MCA student
   const studentRisks = students.map(student => {
@@ -44,11 +53,46 @@ export const RiskPredictorEWS = () => {
   const handleTriggerAction = (student, action) => {
     setSelectedActionStudent(student);
     setActionType(action);
+    setMentorNotes('');
   };
 
-  const handleConfirmAction = () => {
-    showToast(`Dispatched official ${actionType.toUpperCase()} action for ${selectedActionStudent.name}`, 'success');
+  const handleConfirmAction = async () => {
+    const riskObj = computeStudentRisk(selectedActionStudent, marksData, selectedCourseCode);
+    const cieVal = Number(riskObj?.cieTotal ?? 0);
+    const shortfall = cieVal < 16 ? `Needs +${(16 - cieVal).toFixed(1)}M to reach 16/40 CIE` : 'Maintain >= 75% Attendance';
+    const payload = {
+      studentRoll: selectedActionStudent.rollNo,
+      studentName: selectedActionStudent.name,
+      courseCode: selectedCourseCode,
+      actionType,
+      targetShortfall: shortfall,
+      notes: mentorNotes.trim() || (actionType === 'remedial' ? '30-Day Remedial & Slip Test Recovery' : 'Attendance / CIE Guardian Alert'),
+      assignedBy: currentUser?.name || 'CBIT MCA Faculty'
+    };
+    try {
+      const res = await fetch('/api/realtime/remedial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (res?.success && res.record) {
+        setRemedialLog(prev => [res.record, ...prev]);
+      }
+    } catch {}
+    showToast(`Saved ${actionType.toUpperCase()} remedial plan to SQL DB for ${selectedActionStudent.name}`, 'success');
     setSelectedActionStudent(null);
+  };
+
+  const handleMarkCompleted = async (id) => {
+    try {
+      await fetch(`/api/realtime/remedial/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Completed' })
+      });
+      setRemedialLog(prev => prev.map(item => item.id === id ? { ...item, status: 'Completed' } : item));
+      showToast('Remedial mentoring action marked Completed in SQL DB.', 'success');
+    } catch {}
   };
 
   return (
@@ -230,6 +274,58 @@ export const RiskPredictorEWS = () => {
         ))}
       </div>
 
+      {/* SQL-Persisted Remedial & Mentoring Action Tracker */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-600" />
+              <span>SQL-Tracked Remedial &amp; Backlog Recovery Log (CampX-Plus Exclusive)</span>
+            </h3>
+            <p className="text-xs text-slate-500">
+              Every intervention is persisted in SQLite/PostgreSQL and synced live to the student&apos;s 360° portal.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full font-bold">
+            {remedialLog.length} Logged Actions
+          </span>
+        </div>
+        {remedialLog.length === 0 ? (
+          <p className="text-xs text-slate-500 italic py-2">
+            No remedial actions logged yet. Click &quot;Assign Remedial Class&quot; or &quot;Parent Notice&quot; on any student above to record one.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {remedialLog.map(item => (
+              <div key={item.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-slate-900">{item.studentName}</span>{' '}
+                  <span className="font-mono text-slate-500">({item.studentRoll})</span> ·{' '}
+                  <span className="font-semibold text-indigo-700">{item.courseCode}</span> ·{' '}
+                  <span className="text-rose-700 font-semibold">{item.targetShortfall}</span>
+                  <p className="text-slate-600 mt-0.5">{item.notes} — Assigned by {item.assignedBy}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                    item.status === 'Completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+                  }`}>
+                    {item.status}
+                  </span>
+                  {item.status !== 'Completed' && (
+                    <button
+                      onClick={() => handleMarkCompleted(item.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
+                    >
+                      Mark Completed
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Action Confirmation Modal */}
       {selectedActionStudent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -260,6 +356,16 @@ export const RiskPredictorEWS = () => {
                 <span className="font-semibold text-rose-700 uppercase">
                   {actionType === 'remedial' ? '30-Day Mandatory Remedial Lecture & Lab Retest' : 'Official Attendance Shortage Notice to Guardian'}
                 </span>
+              </div>
+              <div>
+                <label className="text-slate-500 block mb-1">Mentor Remarks / Target Plan (Saved to SQL DB):</label>
+                <input
+                  type="text"
+                  value={mentorNotes}
+                  onChange={(e) => setMentorNotes(e.target.value)}
+                  placeholder="e.g. Attend Slip Test-3 revision & submit Assignment-2..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
               </div>
             </div>
 

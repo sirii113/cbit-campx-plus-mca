@@ -27,7 +27,10 @@ import {
   addNotice,
   deleteNoticeById,
   exportFullBackup,
-  restoreFullBackup
+  restoreFullBackup,
+  getRemedialActions,
+  addRemedialAction,
+  updateRemedialStatus
 } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -479,6 +482,40 @@ app.post('/api/realtime/restore', async (req, res) => {
     }
     await restoreFullBackup(req.body.backup || req.body);
     res.json({ success: true, message: 'Full SQL database restored successfully.' });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 14. EWS Mentoring & Remedial Action Tracker (Persisted in SQL)
+app.get('/api/realtime/remedial', async (req, res) => {
+  try {
+    const roll = (req.query.rollNo || '').toString();
+    const actions = await getRemedialActions(roll);
+    res.json({ success: true, count: actions.length, actions });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/remedial', async (req, res) => {
+  try {
+    const { studentRoll, studentName, courseCode, actionType, targetShortfall, notes, assignedBy } = req.body;
+    if (!studentRoll) {
+      return res.status(400).json({ success: false, error: 'studentRoll is required.' });
+    }
+    const record = await addRemedialAction({ studentRoll, studentName, courseCode, actionType, targetShortfall, notes, assignedBy });
+    res.json({ success: true, record });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.patch('/api/realtime/remedial/:id', async (req, res) => {
+  try {
+    const { status } = req.body;
+    await updateRemedialStatus(req.params.id, status || 'Completed');
+    res.json({ success: true, id: req.params.id, status: status || 'Completed' });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

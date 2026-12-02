@@ -6,6 +6,7 @@ import { NotificationDrawer } from './Notifications/NotificationDrawer';
 import { McaSyllabusModal } from './Syllabus/McaSyllabusModal';
 import { FacultyPinManagementModal } from './Auth/FacultyPinManagementModal';
 import { SeniorProjectsModal } from './SeniorsArchive/SeniorProjectsModal';
+import { InnovationCompareModal } from './InnovationCompareModal';
 import { 
   GraduationCap, 
   BookOpen, 
@@ -60,6 +61,7 @@ export const Navbar = () => {
   const [isSyllabusOpen, setIsSyllabusOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [isSeniorsOpen, setIsSeniorsOpen] = useState(false);
+  const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [timeStr, setTimeStr] = useState('');
 
@@ -128,6 +130,15 @@ export const Navbar = () => {
             >
               <BookOpen className="w-3 h-3 text-slate-950" />
               <span>{activeRegulation || 'R-25'} Syllabus (All Years)</span>
+            </button>
+
+            {/* Why CampX-Plus? Innovation Comparison Trigger */}
+            <button
+              onClick={() => setIsCompareOpen(true)}
+              className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 font-bold px-2.5 py-0.5 rounded text-[10px] font-mono flex items-center gap-1 transition-all cursor-pointer"
+              title="Compare Standard CampX vs. CBIT CampX-Plus Innovations"
+            >
+              <span>⚡ CampX vs CampX+</span>
             </button>
 
             {/* Faculty Change Staff PIN Trigger (Only visible after Faculty Login) */}
@@ -594,6 +605,12 @@ export const Navbar = () => {
       <SeniorProjectsModal
         isOpen={isSeniorsOpen}
         onClose={() => setIsSeniorsOpen(false)}
+      />
+
+      {/* CampX vs CampX-Plus Innovation Comparison Modal */}
+      <InnovationCompareModal
+        isOpen={isCompareOpen}
+        onClose={() => setIsCompareOpen(false)}
       />
     </>
   );

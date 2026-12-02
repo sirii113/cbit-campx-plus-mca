@@ -141,7 +141,20 @@ export async function initDb() {
       action TEXT,
       updated_by TEXT,
       updated_at TEXT NOT NULL
-    )`
+    )`,
+    `CREATE TABLE IF NOT EXISTS remedial_actions (
+      id TEXT PRIMARY KEY,
+      student_roll TEXT NOT NULL,
+      student_name TEXT NOT NULL,
+      course_code TEXT NOT NULL,
+      action_type TEXT NOT NULL,
+      target_shortfall TEXT,
+      notes TEXT,
+      assigned_by TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_remedial_roll ON remedial_actions (student_roll)`
   ];
 
   for (const stmt of ddl) {
@@ -585,5 +598,50 @@ export async function restoreFullBackup(snapshot) {
     }
     writeSecurityPinsCsv(await getSecurityPinRecords());
   }
+  return true;
+}
+
+export async function getRemedialActions(studentRoll = '') {
+  if (studentRoll) {
+    return await queryAll(
+      `SELECT id, student_roll AS "studentRoll", student_name AS "studentName", course_code AS "courseCode",
+              action_type AS "actionType", target_shortfall AS "targetShortfall", notes, assigned_by AS "assignedBy",
+              status, created_at AS "createdAt"
+       FROM remedial_actions WHERE UPPER(student_roll) = ? ORDER BY created_at DESC LIMIT 100`,
+      [String(studentRoll).trim().toUpperCase()]
+    );
+  }
+  return await queryAll(
+    `SELECT id, student_roll AS "studentRoll", student_name AS "studentName", course_code AS "courseCode",
+            action_type AS "actionType", target_shortfall AS "targetShortfall", notes, assigned_by AS "assignedBy",
+            status, created_at AS "createdAt"
+     FROM remedial_actions ORDER BY created_at DESC LIMIT 100`
+  );
+}
+
+export async function addRemedialAction(entry) {
+  const id = String(entry.id || `rem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const createdAt = new Date().toISOString();
+  await execute(
+    `INSERT INTO remedial_actions (id, student_roll, student_name, course_code, action_type, target_shortfall, notes, assigned_by, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      String(entry.studentRoll || '').trim().toUpperCase(),
+      entry.studentName || 'MCA Scholar',
+      entry.courseCode || '25MCC101',
+      entry.actionType || 'remedial',
+      entry.targetShortfall || 'Target 16/40 CIE',
+      entry.notes || '',
+      entry.assignedBy || 'Faculty Mentor',
+      entry.status || 'Pending',
+      createdAt
+    ]
+  );
+  return { id, ...entry, status: entry.status || 'Pending', createdAt };
+}
+
+export async function updateRemedialStatus(id, status = 'Completed') {
+  await execute('UPDATE remedial_actions SET status = ? WHERE id = ?', [status, id]);
   return true;
 }

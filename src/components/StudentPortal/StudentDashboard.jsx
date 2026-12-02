@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { sounds } from '../../utils/soundEffects';
 import { WhatIfSimulator } from './WhatIfSimulator';
@@ -48,6 +48,15 @@ export const StudentDashboard = () => {
 
   const isStudentRole = currentUser?.role === 'student';
   const [marksViewMode, setMarksViewMode] = useState('all'); // 'all' | 'theory' | 'lab'
+  const [studentRemedials, setStudentRemedials] = useState([]);
+
+  useEffect(() => {
+    if (!activeStudent?.rollNo) return;
+    fetch(`/api/realtime/remedial?rollNo=${encodeURIComponent(activeStudent.rollNo)}`)
+      .then(r => r.json())
+      .then(d => { if (d?.success && Array.isArray(d.actions)) setStudentRemedials(d.actions); })
+      .catch(() => {});
+  }, [activeStudent?.rollNo]);
 
   // Calculate SGPAs across all 4 Semesters for this active student
   const sgpaSem1 = calculateSemesterSgpa(activeStudent.rollNo, 'sem_1', marksData, allCourses);
@@ -750,6 +759,44 @@ export const StudentDashboard = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      {/* Live SQL Mentor Remedial & Recovery Plan (CampX-Plus Exclusive) */}
+      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-slate-900 text-white rounded-2xl p-5 border border-indigo-700/40 shadow-md">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2 text-amber-300">
+              <Zap className="w-4 h-4" />
+              <span>Faculty Mentor Remedial &amp; CIE Recovery Plan (Live SQL Sync)</span>
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Personalized intervention &amp; shortfall targets assigned by CBIT MCA Faculty for {activeStudent.name} ({activeStudent.rollNo}).
+            </p>
+          </div>
+          <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-full font-bold self-start">
+            {studentRemedials.length === 0 ? 'All Clear — On Track' : `${studentRemedials.length} Active Plan(s)`}
+          </span>
+        </div>
+        {studentRemedials.length === 0 ? (
+          <p className="text-xs text-slate-300">
+            No remedial alerts assigned. Keep maintaining &ge; 16/40 Theory CIE and &ge; 75% attendance.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {studentRemedials.map(rem => (
+              <div key={rem.id} className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-indigo-300">{rem.courseCode} · {rem.actionType.toUpperCase()}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    rem.status === 'Completed' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                  }`}>{rem.status}</span>
+                </div>
+                <p className="text-rose-300 font-semibold">{rem.targetShortfall}</p>
+                <p className="text-slate-300">{rem.notes} <span className="text-slate-500">({rem.assignedBy})</span></p>
+              </div>
+            ))}
           </div>
         )}
       </div>
