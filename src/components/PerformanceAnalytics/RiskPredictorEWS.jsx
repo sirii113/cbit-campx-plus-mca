@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { computeStudentRisk } from '../../utils/calculations';
+import { getCsrfHeaders } from '../../utils/csrf';
 import { 
   ShieldAlert, 
   AlertTriangle, 
@@ -73,7 +74,7 @@ export const RiskPredictorEWS = () => {
       const res = await fetch('/api/realtime/remedial', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getCsrfHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       }).then(r => r.json());
       if (res?.success && res.record) {
@@ -89,7 +90,7 @@ export const RiskPredictorEWS = () => {
       await fetch(`/api/realtime/remedial/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getCsrfHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status: 'Completed' })
       });
       setRemedialLog(prev => prev.map(item => item.id === id ? { ...item, status: 'Completed' } : item));

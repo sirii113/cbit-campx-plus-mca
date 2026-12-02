@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { sounds } from '../../utils/soundEffects';
+import { getCsrfHeaders } from '../../utils/csrf';
 import { WhatIfSimulator } from './WhatIfSimulator';
 import { AiPerformanceMentor } from './AiPerformanceMentor';
 import { 
@@ -72,7 +73,7 @@ export const StudentDashboard = () => {
       const res = await fetch('/api/realtime/marks-queries', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getCsrfHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           studentRoll: activeStudent.rollNo,
           studentName: activeStudent.name,

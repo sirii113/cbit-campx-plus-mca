@@ -79,22 +79,74 @@ function rateLimit(maxRequests = 120, windowMs = 60000) {
 }
 app.use('/api/realtime', rateLimit(150, 60000));
 
+function getCookie(req, name) {
+  const cookieHdr = req.headers.cookie || '';
+  const prefix = `${name}=`;
+  const match = cookieHdr.split(';').map(s => s.trim()).find(s => s.startsWith(prefix));
+  return match ? decodeURIComponent(match.slice(prefix.length)) : '';
+}
+
 function getTokenFromReq(req) {
   const headerTok = (req.headers['x-cbit-auth-token'] || '').trim();
   if (headerTok) return headerTok;
-  const cookieHdr = req.headers.cookie || '';
-  const match = cookieHdr.split(';').map(s => s.trim()).find(s => s.startsWith('cbit_session='));
-  return match ? decodeURIComponent(match.slice('cbit_session='.length)) : '';
+  return getCookie(req, 'cbit_session');
 }
 
 function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `cbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+  const csrfToken = crypto.randomBytes(24).toString('hex');
+  res.setHeader('Set-Cookie', [
+    `cbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`,
+    `cbit_csrf=${encodeURIComponent(csrfToken)}; SameSite=Lax; Path=/; Max-Age=86400`
+  ]);
+  return csrfToken;
 }
+
+const CSRF_EXEMPT_PATHS = new Set([
+  '/login',
+  '/verify-login',
+  '/register',
+  '/logout',
+  '/reset-password',
+  '/update-pin'
+]);
+
+function requireCsrf(req, res, next) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (CSRF_EXEMPT_PATHS.has(req.path)) return next();
+  const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
+  if (adminKey && adminKey === ADMIN_DB_KEY) return next();
+
+  const cookieCsrf = getCookie(req, 'cbit_csrf');
+  const headerCsrf = String(req.headers['x-csrf-token'] || '').trim();
+  if (
+    !cookieCsrf ||
+    !headerCsrf ||
+    cookieCsrf.length !== headerCsrf.length ||
+    !crypto.timingSafeEqual(Buffer.from(cookieCsrf), Buffer.from(headerCsrf))
+  ) {
+    return res.status(403).json({
+      success: false,
+      error: '⛔ Forbidden: Invalid or missing CSRF token.'
+    });
+  }
+  next();
+}
+
+app.use('/api/realtime', requireCsrf);
+
+app.get('/api/realtime/csrf-token', (req, res) => {
+  let csrfToken = getCookie(req, 'cbit_csrf');
+  if (!csrfToken) {
+    csrfToken = crypto.randomBytes(24).toString('hex');
+    res.setHeader('Set-Cookie', `cbit_csrf=${encodeURIComponent(csrfToken)}; SameSite=Lax; Path=/; Max-Age=86400`);
+  }
+  res.json({ success: true, csrfToken });
+});
 
 function requireAuth(req, res, next) {
   const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
   if (adminKey && adminKey === ADMIN_DB_KEY) {
-    req.authUser = { id: 'admin', role: 'faculty', email: 'admin@cbit.ac.in' };
+    req.authUser = { id: 'admin', role: 'admin', name: 'HoD / Admin', email: 'admin@cbit.ac.in', isHod: true };
     return next();
   }
   const decoded = verifyAuthToken(getTokenFromReq(req));
@@ -107,12 +159,32 @@ function requireAuth(req, res, next) {
 
 function requireFacultyOrAdmin(req, res, next) {
   const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
-  if (adminKey && adminKey === ADMIN_DB_KEY) return next();
+  if (adminKey && adminKey === ADMIN_DB_KEY) {
+    req.authUser = { id: 'admin', role: 'admin', name: 'HoD / Admin', email: 'admin@cbit.ac.in', isHod: true };
+    return next();
+  }
   const decoded = verifyAuthToken(getTokenFromReq(req));
-  if (!decoded || decoded.role !== 'faculty') {
+  if (!decoded || !['faculty', 'hod', 'admin'].includes(decoded.role)) {
     return res.status(403).json({
       success: false,
       error: '⛔ Forbidden: Valid Faculty session or Admin key required.'
+    });
+  }
+  req.authUser = decoded;
+  next();
+}
+
+function requireHodOrAdmin(req, res, next) {
+  const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
+  if (adminKey && adminKey === ADMIN_DB_KEY) {
+    req.authUser = { id: 'admin', role: 'admin', name: 'HoD / Admin', email: 'admin@cbit.ac.in', isHod: true };
+    return next();
+  }
+  const decoded = verifyAuthToken(getTokenFromReq(req));
+  if (!decoded || !(decoded.isHod || decoded.role === 'hod' || decoded.role === 'admin')) {
+    return res.status(403).json({
+      success: false,
+      error: '⛔ Forbidden: Head of Department (HoD) or Admin privileges required.'
     });
   }
   req.authUser = decoded;
@@ -143,10 +215,21 @@ const ADMIN_DB_KEY = process.env.ADMIN_DB_KEY || 'CBIT-HOD-ADMIN';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'CBIT-MCA-R25-HMAC-SECRET';
 
 function signAuthToken(user) {
+  const email = (user.email || '').toLowerCase();
+  const isHod = Boolean(
+    user.isHod ||
+    user.role === 'hod' ||
+    user.role === 'admin' ||
+    /hod|head of the department/i.test(user.designation || '') ||
+    email === 'b.indira@cbit.ac.in' ||
+    user.id === 'fac_indira'
+  );
   const payload = {
     id: user.id || user.email || user.rollNo,
     role: user.role || 'student',
+    name: user.name || user.userName || '',
     email: user.email || '',
+    isHod,
     exp: Date.now() + 24 * 60 * 60 * 1000
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -188,7 +271,10 @@ app.post('/api/realtime/login', async (req, res) => {
     const token = signAuthToken({
       id: loginEvent.id || loginEvent.identifier,
       role: loginEvent.role || 'student',
-      email: loginEvent.identifier || ''
+      name: loginEvent.userName || loginEvent.name || '',
+      email: loginEvent.identifier || '',
+      designation: loginEvent.designation || '',
+      isHod: loginEvent.isHod
     });
     setSessionCookie(res, token);
     res.json({
@@ -203,16 +289,36 @@ app.post('/api/realtime/login', async (req, res) => {
 });
 
 app.post('/api/realtime/logout', (req, res) => {
-  res.setHeader('Set-Cookie', 'cbit_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.setHeader('Set-Cookie', [
+    'cbit_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+    'cbit_csrf=; SameSite=Lax; Path=/; Max-Age=0'
+  ]);
   res.json({ success: true });
 });
 
-// 3. Real-Time Database: Store New User Account Registration (Salted scrypt password hash)
+// 3. Real-Time Database: Store New User Account Registration (Salted scrypt password hash + Role escalation guard)
 app.post('/api/realtime/register', async (req, res) => {
   try {
     const newUser = { ...req.body };
-    const enteredPin = newUser.facultyStaffPin;
+    const requestedRole = String(newUser.role || 'student').toLowerCase();
+    const enteredPin = String(newUser.facultyStaffPin || '').trim();
     delete newUser.facultyStaffPin;
+
+    if (requestedRole !== 'student') {
+      const caller = verifyAuthToken(getTokenFromReq(req));
+      const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
+      const isHodCaller = (adminKey && adminKey === ADMIN_DB_KEY) || Boolean(caller && (caller.isHod || caller.role === 'hod' || caller.role === 'admin'));
+      const validDefaultPins = new Set(['CBIT-MCA-2025', 'CBIT-FAC-862', 'INDIRA-HOD-01']);
+      const existingPins = await getSecurityPinRecords();
+      const isKnownPin = enteredPin && (validDefaultPins.has(enteredPin) || existingPins.some(p => String(p.pin || '').trim() === enteredPin));
+      if (!isHodCaller && !isKnownPin) {
+        return res.status(403).json({
+          success: false,
+          error: '⛔ Forbidden: Valid Staff Security PIN or HoD authorization required to register Faculty/HoD accounts.'
+        });
+      }
+    }
+
     if (newUser.password) {
       newUser.passwordHash = hashPassword(newUser.password);
       delete newUser.password;
@@ -261,23 +367,37 @@ app.get('/api/realtime/users', requireFacultyOrAdmin, async (req, res) => {
   }
 });
 
-// 6. Real-Time Marks Sync: Save marks (Faculty/Admin Only + Enforces HoD Lock)
+// 6. Real-Time Marks Sync: Save marks (Faculty/Admin Only + Deep HoD Lock Enforcement)
 app.post('/api/realtime/marks', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { marksData, updatedBy, facultyTitle, courseCode, updateSource } = req.body;
-    if (courseCode) {
+    const touchedCourses = new Set();
+    if (courseCode) touchedCourses.add(String(courseCode).trim().toUpperCase());
+    if (marksData && typeof marksData === 'object') {
+      for (const studentCourses of Object.values(marksData)) {
+        if (studentCourses && typeof studentCourses === 'object') {
+          for (const code of Object.keys(studentCourses)) {
+            if (code) touchedCourses.add(String(code).trim().toUpperCase());
+          }
+        }
+      }
+    }
+    if (touchedCourses.size > 0) {
       const approvals = await getMarksApprovals();
-      const lockState = approvals.find(a => a.courseCode === String(courseCode).trim().toUpperCase());
-      if (lockState && lockState.status === 'Approved & Locked') {
+      const locked = approvals.find(
+        a => a.status === 'Approved & Locked' && touchedCourses.has(String(a.courseCode || '').trim().toUpperCase())
+      );
+      if (locked) {
         return res.status(423).json({
           success: false,
           locked: true,
-          error: `🔒 Locked: ${courseCode} is Approved & Locked by HoD. Unlock with a mandatory reason in HoD Governance before editing.`
+          courseCode: locked.courseCode,
+          error: `🔒 Locked: ${locked.courseCode} is Approved & Locked by HoD. Unlock with a mandatory reason in HoD Governance before editing.`
         });
       }
     }
     const meta = {
-      updatedBy: updatedBy || 'Faculty Member',
+      updatedBy: req.authUser?.name || updatedBy || 'Faculty Member',
       facultyTitle: facultyTitle || 'Sir',
       courseCode: courseCode || 'R25 Course',
       updateSource: updateSource || 'Web Portal',
@@ -294,19 +414,27 @@ app.post('/api/realtime/marks', requireFacultyOrAdmin, async (req, res) => {
   }
 });
 
-// 7. Real-Time Marks Sync: Retrieve current synchronized marks
-app.get('/api/realtime/marks', async (req, res) => {
+// 7. Real-Time Marks Sync: Retrieve current synchronized marks (Auth Protected, Student Scoped)
+app.get('/api/realtime/marks', requireAuth, async (req, res) => {
   try {
     const data = await getMarksState();
-    res.json({ success: true, meta: data.meta, marks: data.marks });
+    let marks = data.marks || {};
+    if (req.authUser.role === 'student') {
+      const ownRoll = req.authUser.id;
+      marks = ownRoll && marks[ownRoll] ? { [ownRoll]: marks[ownRoll] } : {};
+    }
+    res.json({ success: true, meta: data.meta, marks });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
 
-// 7b. Indexed SQL Queries for Student & Course Marks
-app.get('/api/realtime/marks/student/:rollNo', async (req, res) => {
+// 7b. Indexed SQL Queries for Student & Course Marks (Auth & Role Protected)
+app.get('/api/realtime/marks/student/:rollNo', requireAuth, async (req, res) => {
   try {
+    if (req.authUser.role === 'student' && req.authUser.id !== req.params.rollNo) {
+      return res.status(403).json({ success: false, error: '⛔ Forbidden: Students can only view their own marks.' });
+    }
     const courses = await getMarksByStudent(req.params.rollNo);
     res.json({ success: true, rollNo: req.params.rollNo, courses });
   } catch (error) {
@@ -314,7 +442,7 @@ app.get('/api/realtime/marks/student/:rollNo', async (req, res) => {
   }
 });
 
-app.get('/api/realtime/marks/course/:courseCode', async (req, res) => {
+app.get('/api/realtime/marks/course/:courseCode', requireFacultyOrAdmin, async (req, res) => {
   try {
     const students = await getMarksByCourse(req.params.courseCode);
     res.json({ success: true, courseCode: req.params.courseCode, students });
@@ -519,8 +647,8 @@ app.post('/api/realtime/seniors', requireFacultyOrAdmin, async (req, res) => {
   }
 });
 
-// 11. Real-Time Seniors Sync: Retrieve senior batch dataset
-app.get('/api/realtime/seniors', async (req, res) => {
+// 11. Real-Time Seniors Sync: Retrieve senior batch dataset (Auth Protected)
+app.get('/api/realtime/seniors', requireAuth, async (req, res) => {
   try {
     const seniors = await getSeniorsState();
     res.json({ success: true, count: seniors.length, seniors });
@@ -530,7 +658,7 @@ app.get('/api/realtime/seniors', async (req, res) => {
 });
 
 // 12. Real-Time Noticeboard (Slip Tests, Mid Exams, Assignments, Quick Revision Reminders)
-app.get('/api/realtime/notices', async (req, res) => {
+app.get('/api/realtime/notices', requireAuth, async (req, res) => {
   try {
     const notices = await getNoticesList();
     res.json({ success: true, count: notices.length, notices });
@@ -637,11 +765,19 @@ app.get('/api/realtime/marks-approval', requireFacultyOrAdmin, async (req, res) 
 
 app.post('/api/realtime/marks-approval', requireFacultyOrAdmin, async (req, res) => {
   try {
-    const { courseCode, status, actor, reason } = req.body;
+    const { courseCode, status, reason } = req.body;
     if (!courseCode || !status) {
       return res.status(400).json({ success: false, error: 'courseCode and status are required.' });
     }
-    const approval = await setMarksApproval({ courseCode, status, actor, reason });
+    const hodOnlyStatuses = new Set(['Approved & Locked', 'Unlocked']);
+    if (hodOnlyStatuses.has(status) && !(req.authUser?.isHod || req.authUser?.role === 'hod' || req.authUser?.role === 'admin')) {
+      return res.status(403).json({
+        success: false,
+        error: '⛔ Forbidden: Only Head of Department (HoD) or Admin can lock or unlock course marks.'
+      });
+    }
+    const serverActor = req.authUser?.name || req.authUser?.email || req.authUser?.id || 'Authenticated Faculty';
+    const approval = await setMarksApproval({ courseCode, status, actor: serverActor, reason });
     res.json({ success: true, approval });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });

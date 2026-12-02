@@ -1,5 +1,6 @@
 // CBIT CampX-Plus: Zero-Cost Real-Time Database Engine with New User Account Registration
 // Stores Logins, Notifications, and New Faculty/Student Registrations
+import { getCsrfHeaders } from './csrf';
 
 class RealtimeDatabase {
   constructor() {
@@ -146,6 +147,8 @@ class RealtimeDatabase {
       userName: user.name || "Authenticated User",
       identifier: user.email || user.rollNo || user.id || "Unknown",
       role: role || user.role || "student",
+      designation: user.designation || "",
+      isHod: Boolean(user.isHod),
       department: "MCA (Computer Applications)",
       ip: `10.12.86.${Math.floor(Math.random() * 200 + 50)} (CBIT Gandipet Campus Gateway)`,
       device: navigator.userAgent.includes('Mobile') ? 'Mobile Device / Android' : 'Desktop / Windows 11',
@@ -171,10 +174,11 @@ class RealtimeDatabase {
   // Multi-Faculty Marks Real-Time Server Sync
   async syncMarksWithServer(marksData, meta) {
     try {
+      const headers = await getCsrfHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/realtime/marks', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           marksData,
           updatedBy: meta.updatedBy,
@@ -192,7 +196,7 @@ class RealtimeDatabase {
   // Fetch latest synchronized marks from central server
   async fetchMarksFromServer() {
     try {
-      const res = await fetch('/api/realtime/marks');
+      const res = await fetch('/api/realtime/marks', { credentials: 'include' });
       return await res.json();
     } catch (e) {
       return { success: false, error: e.message };
@@ -433,10 +437,11 @@ class RealtimeDatabase {
   // Synchronize Senior Students dataset with server
   async syncSeniorsWithServer(seniors, updatedBy = 'Faculty') {
     try {
+      const headers = await getCsrfHeaders({ 'Content-Type': 'application/json' });
       const response = await fetch('/api/realtime/seniors', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ seniors, updatedBy })
       });
       return await response.json();

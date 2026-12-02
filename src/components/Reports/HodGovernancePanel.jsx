@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { getCsrfHeaders } from '../../utils/csrf';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import {
   Lock,
@@ -52,7 +53,7 @@ export const HodGovernancePanel = () => {
 
   const currentApproval = approvals.find(a => a.courseCode === selectedCourseCode) || { status: 'Draft' };
 
-  const getAuthHeaders = () => ({
+  const getAuthHeaders = async () => getCsrfHeaders({
     'Content-Type': 'application/json'
   });
 
@@ -64,11 +65,10 @@ export const HodGovernancePanel = () => {
     const res = await fetch('/api/realtime/marks-approval', {
       method: 'POST',
       credentials: 'include',
-      headers: getAuthHeaders(),
+      headers: await getAuthHeaders(),
       body: JSON.stringify({
         courseCode: selectedCourseCode,
         status,
-        actor: currentUser?.name || 'Dr. B. Indira (HoD)',
         reason: status === 'Unlocked' ? unlockReason.trim() : `${status} for ${selectedCourseCode}`
       })
     }).then(r => r.json()).catch(() => null);
@@ -87,7 +87,7 @@ export const HodGovernancePanel = () => {
     await fetch(`/api/realtime/marks-queries/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       credentials: 'include',
-      headers: getAuthHeaders(),
+      headers: await getAuthHeaders(),
       body: JSON.stringify({ facultyReply: text, status: 'Resolved' })
     });
     setReplyText(prev => ({ ...prev, [id]: '' }));
@@ -101,7 +101,7 @@ export const HodGovernancePanel = () => {
     await fetch('/api/realtime/schemes', {
       method: 'POST',
       credentials: 'include',
-      headers: getAuthHeaders(),
+      headers: await getAuthHeaders(),
       body: JSON.stringify(updated)
     });
     loadAll();
@@ -112,7 +112,7 @@ export const HodGovernancePanel = () => {
     const res = await fetch(`/api/realtime/import-batches/${encodeURIComponent(id)}/rollback`, {
       method: 'POST',
       credentials: 'include',
-      headers: getAuthHeaders()
+      headers: await getAuthHeaders()
     }).then(r => r.json()).catch(() => null);
     if (res?.success) {
       loadAll();

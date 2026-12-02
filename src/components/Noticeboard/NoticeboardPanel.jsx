@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
 import { sounds } from '../../utils/soundEffects';
+import { getCsrfHeaders } from '../../utils/csrf';
 import {
   Pin,
   Calendar,
@@ -101,7 +102,7 @@ export const NoticeboardPanel = () => {
   const fetchNotices = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/realtime/notices').then(r => r.json()).catch(() => null);
+      const res = await fetch('/api/realtime/notices', { credentials: 'include' }).then(r => r.json()).catch(() => null);
       if (res?.success && Array.isArray(res.notices) && res.notices.length > 0) {
         setNotices(res.notices);
         localStorage.setItem('cbit_campx_notices', JSON.stringify(res.notices));
@@ -144,7 +145,7 @@ export const NoticeboardPanel = () => {
       await fetch('/api/realtime/notices', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getCsrfHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(newNotice)
       });
     } catch {
@@ -169,7 +170,11 @@ export const NoticeboardPanel = () => {
     setNotices(updated);
     localStorage.setItem('cbit_campx_notices', JSON.stringify(updated));
     try {
-      await fetch(`/api/realtime/notices/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
+      await fetch(`/api/realtime/notices/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: await getCsrfHeaders()
+      });
     } catch {
       // Ignore network error
     }

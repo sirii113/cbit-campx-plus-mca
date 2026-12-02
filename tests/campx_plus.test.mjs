@@ -251,89 +251,113 @@ function invokeApp(expressApp, { method = 'GET', url = '/', headers = {}, body =
   });
 }
 
-test('28. Live HTTP enforcement: HttpOnly cookies, 401/403 route guards, 423 course lock & security headers', async () => {
-  // 1. Security headers + HttpOnly cookie on login (no token in JSON body)
+test('28. Live HTTP enforcement: CSRF, HttpOnly cookies, HoD-only lock, deep lock check & route guards', async () => {
+  // 1. Security headers + HttpOnly session & CSRF cookies on login (no token in JSON body)
   const loginRes = await invokeApp(app, {
     method: 'POST',
     url: '/api/realtime/login',
-    body: { id: 'http_test_login', identifier: 'faculty@cbit.ac.in', role: 'faculty', userName: 'Dr. B. Indira' }
+    body: { id: 'fac_indira', identifier: 'b.indira@cbit.ac.in', role: 'faculty', userName: 'Dr. B. Indira', isHod: true }
   });
   assert.equal(loginRes.status, 200);
   assert.equal(loginRes.headers['x-content-type-options'], 'nosniff');
   assert.equal(loginRes.headers['x-frame-options'], 'SAMEORIGIN');
-  const setCookie = String(loginRes.headers['set-cookie'] || '');
+  const setCookie = Array.isArray(loginRes.headers['set-cookie']) ? loginRes.headers['set-cookie'].join('; ') : String(loginRes.headers['set-cookie'] || '');
   assert.ok(setCookie.includes('cbit_session='), 'Expected cbit_session cookie');
   assert.ok(setCookie.toLowerCase().includes('httponly'), 'Expected HttpOnly cookie flag');
+  assert.ok(setCookie.includes('cbit_csrf='), 'Expected cbit_csrf cookie');
   assert.equal(loginRes.json?.token, undefined, 'Token must not be exposed in JSON body');
 
-  const facultyCookie = `cbit_session=${signAuthToken({ id: 'FAC01', role: 'faculty', name: 'Dr. B. Indira' })}`;
-  const studentCookie = `cbit_session=${signAuthToken({ id: '1601-25-862-999', role: 'student', name: 'Test Scholar' })}`;
+  const csrfToken = 'test_csrf_token_1234567890abcdef';
+  const hodCookie = `cbit_session=${signAuthToken({ id: 'fac_indira', role: 'faculty', name: 'Dr. B. Indira', isHod: true })}; cbit_csrf=${csrfToken}`;
+  const facultyCookie = `cbit_session=${signAuthToken({ id: 'FAC02', role: 'faculty', name: 'Prof. Regular', isHod: false })}; cbit_csrf=${csrfToken}`;
+  const studentCookie = `cbit_session=${signAuthToken({ id: '1601-25-862-999', role: 'student', name: 'Test Scholar' })}; cbit_csrf=${csrfToken}`;
 
-  // 2. Unauthenticated & student refusals on protected routes
-  const unauthMarks = await invokeApp(app, {
+  // 2. CSRF token required on mutating endpoints
+  const missingCsrf = await invokeApp(app, {
     method: 'POST',
-    url: '/api/realtime/marks',
-    body: { courseCode: '25MCC101', marksData: {} }
-  });
-  assert.equal(unauthMarks.status, 403);
-
-  const studentMarks = await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks',
+    url: '/api/realtime/marks-queries',
     headers: { cookie: studentCookie },
-    body: { courseCode: '25MCC101', marksData: {} }
+    body: { studentRoll: '1601-25-862-999', courseCode: '25MCC101', queryText: 'No CSRF' }
   });
-  assert.equal(studentMarks.status, 403);
+  assert.equal(missingCsrf.status, 403);
 
-  const studentUsers = await invokeApp(app, {
-    method: 'GET',
-    url: '/api/realtime/users',
+  // 3. Unauthenticated reads must be refused on marks, notices, seniors & register escalation
+  assert.equal((await invokeApp(app, { method: 'GET', url: '/api/realtime/marks' })).status, 401);
+  assert.equal((await invokeApp(app, { method: 'GET', url: '/api/realtime/marks/student/1601-25-862-999' })).status, 401);
+  assert.equal((await invokeApp(app, { method: 'GET', url: '/api/realtime/marks/course/25MCC101' })).status, 403);
+  assert.equal((await invokeApp(app, { method: 'GET', url: '/api/realtime/notices' })).status, 401);
+  assert.equal((await invokeApp(app, { method: 'GET', url: '/api/realtime/seniors' })).status, 401);
+  assert.equal((await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/register',
+    body: { id: 'evil_fac', name: 'Evil', email: 'evil@cbit.ac.in', role: 'faculty' }
+  })).status, 403);
+
+  // 4. Student refusals on faculty/other-student routes, allowed on own query with CSRF
+  assert.equal((await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks',
+    headers: { cookie: studentCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC101', marksData: {} }
+  })).status, 403);
+  assert.equal((await invokeApp(app, {
+    method: 'GET', url: '/api/realtime/users',
     headers: { cookie: studentCookie }
-  });
-  assert.equal(studentUsers.status, 403);
-
-  const unauthQuery = await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks-queries',
-    body: { studentRoll: '1601-25-862-999', courseCode: '25MCC101', queryText: 'Check' }
-  });
-  assert.equal(unauthQuery.status, 401);
-
-  const studentQuery = await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks-queries',
-    headers: { cookie: studentCookie },
+  })).status, 403);
+  assert.equal((await invokeApp(app, {
+    method: 'GET', url: '/api/realtime/marks/student/1601-25-862-001',
+    headers: { cookie: studentCookie }
+  })).status, 403);
+  assert.equal((await invokeApp(app, {
+    method: 'GET', url: '/api/realtime/marks/course/25MCC101',
+    headers: { cookie: studentCookie }
+  })).status, 403);
+  assert.equal((await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks-queries',
+    headers: { cookie: studentCookie, 'x-csrf-token': csrfToken },
     body: { studentRoll: '1601-25-862-999', studentName: 'Test Scholar', courseCode: '25MCC101', queryText: 'HTTP check' }
-  });
-  assert.equal(studentQuery.status, 200);
+  })).status, 200);
 
-  // 3. 423 Locked enforcement when course is Approved & Locked
-  await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks-approval',
-    headers: { cookie: facultyCookie },
-    body: { courseCode: '25MCC199', status: 'Approved & Locked', actor: 'Dr. B. Indira', reason: 'HTTP lock test' }
+  // 5. HoD-only Lock/Unlock + Server-derived actor + Deep marksData lock enforcement
+  const nonHodLock = await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks-approval',
+    headers: { cookie: facultyCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC199', status: 'Approved & Locked', actor: 'Spoofed HoD', reason: 'Try lock' }
   });
-  const lockedSave = await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks',
-    headers: { cookie: facultyCookie },
-    body: { courseCode: '25MCC199', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } }, updatedBy: 'Dr. B. Indira' }
-  });
-  assert.equal(lockedSave.status, 423);
+  assert.equal(nonHodLock.status, 403);
 
-  // Unlock and verify marks save succeeds
-  await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks-approval',
-    headers: { cookie: facultyCookie },
-    body: { courseCode: '25MCC199', status: 'Unlocked', actor: 'Dr. B. Indira', reason: 'HTTP unlock test' }
+  const hodLock = await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks-approval',
+    headers: { cookie: hodCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC199', status: 'Approved & Locked', actor: 'Spoofed Name', reason: 'HTTP lock test' }
   });
+  assert.equal(hodLock.status, 200);
+  assert.equal(hodLock.json?.approval?.approvedBy, 'Dr. B. Indira');
+  const auditCheck = await invokeApp(app, {
+    method: 'GET', url: '/api/realtime/marks-approval',
+    headers: { cookie: hodCookie }
+  });
+  assert.equal(auditCheck.json?.auditLog?.[0]?.actor, 'Dr. B. Indira');
+
+  // Lock bypass attempt: omit courseCode or spoof a different courseCode while marksData contains locked 25MCC199
+  const bypassSave = await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks',
+    headers: { cookie: facultyCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC101', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } } }
+  });
+  assert.equal(bypassSave.status, 423);
+
+  // HoD unlocks -> marks save succeeds
+  const hodUnlock = await invokeApp(app, {
+    method: 'POST', url: '/api/realtime/marks-approval',
+    headers: { cookie: hodCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC199', status: 'Unlocked', reason: 'HTTP unlock test' }
+  });
+  assert.equal(hodUnlock.status, 200);
+
   const unlockedSave = await invokeApp(app, {
-    method: 'POST',
-    url: '/api/realtime/marks',
-    headers: { cookie: facultyCookie },
-    body: { courseCode: '25MCC199', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } }, updatedBy: 'Dr. B. Indira' }
+    method: 'POST', url: '/api/realtime/marks',
+    headers: { cookie: facultyCookie, 'x-csrf-token': csrfToken },
+    body: { courseCode: '25MCC199', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } } }
   });
   assert.equal(unlockedSave.status, 200);
 });
