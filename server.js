@@ -210,8 +210,12 @@ function verifyPassword(plainText, storedValue) {
   return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
 }
 
-const ADMIN_DB_KEY = process.env.ADMIN_DB_KEY || 'CBIT-HOD-ADMIN';
-const AUTH_SECRET = process.env.AUTH_SECRET || 'CBIT-MCA-R25-HMAC-SECRET';
+if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_DB_KEY || !process.env.AUTH_SECRET)) {
+  console.error('FATAL: ADMIN_DB_KEY and AUTH_SECRET environment variables must be set in production.');
+  process.exit(1);
+}
+const ADMIN_DB_KEY = process.env.ADMIN_DB_KEY || crypto.randomBytes(24).toString('hex');
+const AUTH_SECRET = process.env.AUTH_SECRET || crypto.randomBytes(32).toString('hex');
 
 function signAuthToken(user) {
   const isHod = Boolean(
@@ -296,7 +300,11 @@ app.post('/api/realtime/register', async (req, res) => {
     const enteredPin = String(newUser.facultyStaffPin || '').trim();
     delete newUser.facultyStaffPin;
 
-    if (requestedRole !== 'student') {
+    if (requestedRole === 'student') {
+      newUser.role = 'student';
+      newUser.isHod = false;
+      delete newUser.designation;
+    } else {
       const caller = verifyAuthToken(getTokenFromReq(req));
       const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
       const isHodCaller = (adminKey && adminKey === ADMIN_DB_KEY) || Boolean(caller && (caller.isHod || caller.role === 'hod' || caller.role === 'admin'));
@@ -692,12 +700,8 @@ app.delete('/api/realtime/notices/:id', requireFacultyOrAdmin, async (req, res) 
 });
 
 // 13. Full SQL Database Backup & Restore (Admin/HoD Only)
-app.get('/api/realtime/backup', async (req, res) => {
+app.get('/api/realtime/backup', requireHodOrAdmin, async (req, res) => {
   try {
-    const providedKey = (req.headers['x-cbit-admin-key'] || '').trim();
-    if (providedKey !== ADMIN_DB_KEY) {
-      return res.status(403).json({ success: false, error: '⛔ Access Denied: Admin key required for full DB backup.' });
-    }
     const backup = await exportFullBackup();
     res.json({ success: true, backup });
   } catch (error) {
@@ -705,12 +709,8 @@ app.get('/api/realtime/backup', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/restore', async (req, res) => {
+app.post('/api/realtime/restore', requireHodOrAdmin, async (req, res) => {
   try {
-    const providedKey = (req.headers['x-cbit-admin-key'] || '').trim();
-    if (providedKey !== ADMIN_DB_KEY) {
-      return res.status(403).json({ success: false, error: '⛔ Access Denied: Admin key required for DB restore.' });
-    }
     await restoreFullBackup(req.body.backup || req.body);
     res.json({ success: true, message: 'Full SQL database restored successfully.' });
   } catch (error) {

@@ -127,7 +127,7 @@ export const HodGovernancePanel = () => {
 
   const handleDownloadBackup = async () => {
     const res = await fetch('/api/realtime/backup', {
-      headers: { 'x-cbit-admin-key': 'CBIT-HOD-ADMIN' }
+      credentials: 'include'
     }).then(r => r.json()).catch(() => null);
     if (res?.success) {
       const blob = new Blob([JSON.stringify(res.backup, null, 2)], { type: 'application/json' });
