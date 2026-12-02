@@ -1,3 +1,4 @@
+import './setup_env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -129,7 +130,8 @@ test('14. Staff Security PIN upserts to SQL and mirrors to CSV file', async () =
 });
 
 test('15. CSV PIN Vault contains updated PIN record', () => {
-  const csv = fs.readFileSync(path.join(process.cwd(), 'data', 'realtime_security_pins.csv'), 'utf8');
+  const dataDir = process.env.CBIT_DATA_DIR || path.join(process.cwd(), 'data');
+  const csv = fs.readFileSync(path.join(dataDir, 'realtime_security_pins.csv'), 'utf8');
   assert.ok(csv.includes('testprof@cbit.ac.in'));
 });
 
@@ -251,12 +253,35 @@ function invokeApp(expressApp, { method = 'GET', url = '/', headers = {}, body =
   });
 }
 
-test('28. Live HTTP enforcement: CSRF, HttpOnly cookies, HoD-only lock, deep lock check & route guards', async () => {
-  // 1. Security headers + HttpOnly session & CSRF cookies on login (no token in JSON body)
-  const loginRes = await invokeApp(app, {
+test('28. Live HTTP enforcement: CSRF, HttpOnly cookies, no unauth /login, HoD-only lock & route guards', async () => {
+  // 1. Unauthenticated /login must NEVER mint a session or allow role/isHod spoofing
+  const spoofLoginRes = await invokeApp(app, {
     method: 'POST',
     url: '/api/realtime/login',
-    body: { id: 'fac_indira', identifier: 'b.indira@cbit.ac.in', role: 'faculty', userName: 'Dr. B. Indira', isHod: true }
+    body: { id: 'spoof', identifier: 'attacker@evil.com', role: 'faculty', isHod: true }
+  });
+  assert.ok([401, 403].includes(spoofLoginRes.status), `Expected 401/403 on unauth /login, got ${spoofLoginRes.status}`);
+  assert.equal(spoofLoginRes.headers['set-cookie'], undefined, 'Unauthenticated /login must not set cookies');
+
+  // 2. Register a student and verify password-checked /verify-login sets HttpOnly + CSRF cookies
+  const regRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/register',
+    body: { id: '1601-25-862-888', rollNo: '1601-25-862-888', name: 'HTTP Scholar', email: 'scholar888@cbit.org.in', role: 'student', password: 'StrongPass#2025' }
+  });
+  assert.equal(regRes.status, 200);
+
+  const badPassRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/verify-login',
+    body: { identifier: 'scholar888@cbit.org.in', password: 'WrongPassword' }
+  });
+  assert.equal(badPassRes.status, 401);
+
+  const loginRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/verify-login',
+    body: { identifier: 'scholar888@cbit.org.in', password: 'StrongPass#2025' }
   });
   assert.equal(loginRes.status, 200);
   assert.equal(loginRes.headers['x-content-type-options'], 'nosniff');

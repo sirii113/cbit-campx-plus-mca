@@ -160,11 +160,13 @@ class RealtimeDatabase {
     this.saveDb(db);
 
     try {
-      fetch('/api/realtime/login', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newEntry)
+      getCsrfHeaders({ 'Content-Type': 'application/json' }).then(headers => {
+        fetch('/api/realtime/login', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify(newEntry)
+        }).catch(() => {});
       }).catch(() => {});
     } catch (e) {}
 

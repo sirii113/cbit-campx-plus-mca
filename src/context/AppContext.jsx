@@ -382,6 +382,14 @@ export const AppProvider = ({ children }) => {
     }
 
     if (authenticatedUser) {
+      try {
+        fetch('/api/realtime/verify-login', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, password })
+        }).catch(() => {});
+      } catch {}
       setCurrentUser(authenticatedUser);
       const dbEntry = realtimeDb.recordLogin(authenticatedUser, role);
       const alertInfo = realtimeDb.generateLoginAlert(authenticatedUser, role);

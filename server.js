@@ -102,7 +102,6 @@ function setSessionCookie(res, token) {
 }
 
 const CSRF_EXEMPT_PATHS = new Set([
-  '/login',
   '/verify-login',
   '/register',
   '/logout',
@@ -260,20 +259,16 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// 2. Real-Time Database: Store Login Event
-app.post('/api/realtime/login', async (req, res) => {
+// 2. Real-Time Database: Store Login Audit Event (Authenticated Only — Never mints session tokens)
+app.post('/api/realtime/login', requireAuth, async (req, res) => {
   try {
-    const loginEvent = req.body;
+    const loginEvent = {
+      ...req.body,
+      id: req.body?.id || `log_${Date.now()}`,
+      identifier: req.authUser?.email || req.authUser?.id || req.body?.identifier,
+      role: req.authUser?.role || 'student'
+    };
     const totalLoginsRecorded = await addLoginEvent(loginEvent);
-    const token = signAuthToken({
-      id: loginEvent.id || loginEvent.identifier,
-      role: loginEvent.role || 'student',
-      name: loginEvent.userName || loginEvent.name || '',
-      email: loginEvent.identifier || '',
-      designation: loginEvent.designation || '',
-      isHod: loginEvent.isHod
-    });
-    setSessionCookie(res, token);
     res.json({
       success: true,
       message: 'Login successfully written to CBIT SQL Database',
