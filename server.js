@@ -30,7 +30,18 @@ import {
   restoreFullBackup,
   getRemedialActions,
   addRemedialAction,
-  updateRemedialStatus
+  updateRemedialStatus,
+  getMarksApprovals,
+  setMarksApproval,
+  getMarksAuditLog,
+  getMarksQueries,
+  createMarksQuery,
+  replyMarksQuery,
+  saveImportBatch,
+  getImportBatches,
+  rollbackImportBatch,
+  getSchemeConfigs,
+  saveSchemeConfig
 } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,6 +50,13 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  next();
+});
 
 // Password Hashing Utilities (Salted scrypt)
 function hashPassword(plainText) {
@@ -519,6 +537,122 @@ app.patch('/api/realtime/remedial/:id', async (req, res) => {
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+// 15. Marks Approval, Lock & Audit Log
+app.get('/api/realtime/marks-approval', async (req, res) => {
+  try {
+    const approvals = await getMarksApprovals();
+    const auditLog = await getMarksAuditLog(50);
+    res.json({ success: true, approvals, auditLog });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/marks-approval', async (req, res) => {
+  try {
+    const { courseCode, status, actor, reason } = req.body;
+    if (!courseCode || !status) {
+      return res.status(400).json({ success: false, error: 'courseCode and status are required.' });
+    }
+    const approval = await setMarksApproval({ courseCode, status, actor, reason });
+    res.json({ success: true, approval });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 16. Student Marks Re-Check Query Workflow
+app.get('/api/realtime/marks-queries', async (req, res) => {
+  try {
+    const rollNo = (req.query.rollNo || '').toString();
+    const queries = await getMarksQueries(rollNo);
+    res.json({ success: true, count: queries.length, queries });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/marks-queries', async (req, res) => {
+  try {
+    const { studentRoll, studentName, courseCode, queryText } = req.body;
+    if (!studentRoll || !queryText) {
+      return res.status(400).json({ success: false, error: 'studentRoll and queryText are required.' });
+    }
+    const query = await createMarksQuery({ studentRoll, studentName, courseCode, queryText });
+    res.json({ success: true, query });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.patch('/api/realtime/marks-queries/:id', async (req, res) => {
+  try {
+    const { facultyReply, status } = req.body;
+    const updated = await replyMarksQuery(req.params.id, { facultyReply: facultyReply || '', status: status || 'Resolved' });
+    res.json({ success: true, query: updated });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 17. Excel Import Batch History & Rollback (Undo)
+app.get('/api/realtime/import-batches', async (req, res) => {
+  try {
+    const batches = await getImportBatches(20);
+    res.json({ success: true, batches });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/import-batches', async (req, res) => {
+  try {
+    const batch = await saveImportBatch(req.body);
+    res.json({ success: true, batch });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/import-batches/:id/rollback', async (req, res) => {
+  try {
+    const result = await rollbackImportBatch(req.params.id);
+    if (!result) return res.status(404).json({ success: false, error: 'Import batch not found.' });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 18. Editable Regulation Scheme Config & Security Headers Check
+app.get('/api/realtime/schemes', async (req, res) => {
+  try {
+    const schemes = await getSchemeConfigs();
+    res.json({ success: true, schemes });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/realtime/schemes', async (req, res) => {
+  try {
+    const scheme = await saveSchemeConfig(req.body);
+    res.json({ success: true, scheme });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.get('/api/realtime/security-check', (req, res) => {
+  res.json({
+    success: true,
+    headersActive: ['X-Content-Type-Options: nosniff', 'X-Frame-Options: SAMEORIGIN', 'Referrer-Policy', 'X-XSS-Protection'],
+    passwordHashing: 'Salted scrypt (16-byte random salt, 64-byte derived key, timingSafeEqual)',
+    sessionTokens: 'HMAC-SHA256 Signed Tokens',
+    adminGuard: 'x-cbit-admin-key (HTTP 403 for students)'
+  });
 });
 
 // Serve frontend build if available

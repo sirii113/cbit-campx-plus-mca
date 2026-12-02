@@ -28,6 +28,21 @@ const COMPARISONS = [
     campxPlus: 'Salted scrypt + HMAC-SHA256 tokens + Admin-gated SQL/CSV Staff PIN Vault (HTTP 403)'
   },
   {
+    feature: 'Marks Approval, Lock & Audit Log',
+    campx: 'No HoD approval or post-lock reason log',
+    campxPlus: 'Faculty Submit → HoD Approve & Lock → Mandatory-reason unlock logged to SQL'
+  },
+  {
+    feature: 'Student Re-Check Query & Shortage Letters',
+    campx: 'Manual offline paper/email follow-ups',
+    campxPlus: 'In-app Student Mark Re-Check workflow + 1-click <75% Attendance Shortage PDF'
+  },
+  {
+    feature: 'Excel Import Undo & Editable Scheme',
+    campx: 'No batch rollback; hard-coded grading rules',
+    campxPlus: 'Import batch rollback + duplicate check + Admin-editable R-25/R-22 scheme'
+  },
+  {
     feature: 'Live Slip/Mid Revision Noticeboard & Voice/CSV Entry',
     campx: 'No quick-revision board or voice entry',
     campxPlus: 'Real-time Exam & Quick Revision Noticeboard + Voice & Bulk Excel/CSV Marks Import'

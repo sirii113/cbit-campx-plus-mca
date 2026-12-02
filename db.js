@@ -154,7 +154,53 @@ export async function initDb() {
       status TEXT NOT NULL,
       created_at TEXT NOT NULL
     )`,
-    `CREATE INDEX IF NOT EXISTS idx_remedial_roll ON remedial_actions (student_roll)`
+    `CREATE INDEX IF NOT EXISTS idx_remedial_roll ON remedial_actions (student_roll)`,
+    `CREATE TABLE IF NOT EXISTS marks_approvals (
+      course_code TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      submitted_by TEXT,
+      approved_by TEXT,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS marks_audit_log (
+      id TEXT PRIMARY KEY,
+      course_code TEXT NOT NULL,
+      student_roll TEXT,
+      action TEXT NOT NULL,
+      reason TEXT,
+      actor TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS marks_queries (
+      id TEXT PRIMARY KEY,
+      student_roll TEXT NOT NULL,
+      student_name TEXT NOT NULL,
+      course_code TEXT NOT NULL,
+      query_text TEXT NOT NULL,
+      faculty_reply TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      replied_at TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS import_batches (
+      id TEXT PRIMARY KEY,
+      course_code TEXT NOT NULL,
+      imported_by TEXT,
+      row_count INTEGER,
+      duplicate_count INTEGER,
+      snapshot_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS scheme_configs (
+      regulation TEXT PRIMARY KEY,
+      mid_max INTEGER NOT NULL,
+      assign_max INTEGER NOT NULL,
+      slip_max INTEGER NOT NULL,
+      att_max INTEGER NOT NULL,
+      total_cie INTEGER NOT NULL,
+      pass_min INTEGER NOT NULL,
+      updated_at TEXT NOT NULL
+    )`
   ];
 
   for (const stmt of ddl) {
@@ -644,4 +690,125 @@ export async function addRemedialAction(entry) {
 export async function updateRemedialStatus(id, status = 'Completed') {
   await execute('UPDATE remedial_actions SET status = ? WHERE id = ?', [status, id]);
   return true;
+}
+
+// --- Marks Approval, Lock & Audit Log ---
+export async function getMarksApprovals() {
+  return await queryAll('SELECT course_code AS "courseCode", status, submitted_by AS "submittedBy", approved_by AS "approvedBy", updated_at AS "updatedAt" FROM marks_approvals ORDER BY updated_at DESC');
+}
+
+export async function setMarksApproval({ courseCode, status, actor, reason = '' }) {
+  const now = new Date().toISOString();
+  const code = String(courseCode).trim().toUpperCase();
+  const existing = await queryOne('SELECT * FROM marks_approvals WHERE course_code = ?', [code]);
+  const submittedBy = status === 'Submitted' ? actor : (existing?.submitted_by || actor);
+  const approvedBy = status === 'Approved & Locked' ? actor : (status === 'Unlocked' ? null : existing?.approved_by || null);
+
+  await execute(
+    `INSERT INTO marks_approvals (course_code, status, submitted_by, approved_by, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (course_code) DO UPDATE SET
+       status = excluded.status, submitted_by = excluded.submitted_by, approved_by = excluded.approved_by, updated_at = excluded.updated_at`,
+    [code, status, submittedBy, approvedBy, now]
+  );
+
+  const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  await execute(
+    `INSERT INTO marks_audit_log (id, course_code, student_roll, action, reason, actor, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [auditId, code, 'ALL', status, reason || `${status} by ${actor}`, actor || 'Faculty', now]
+  );
+  return { courseCode: code, status, submittedBy, approvedBy, updatedAt: now };
+}
+
+export async function getMarksAuditLog(limit = 100) {
+  return await queryAll('SELECT id, course_code AS "courseCode", student_roll AS "studentRoll", action, reason, actor, created_at AS "createdAt" FROM marks_audit_log ORDER BY created_at DESC LIMIT ?', [limit]);
+}
+
+// --- Student Marks Re-Check Query Workflow ---
+export async function getMarksQueries(rollNo = '') {
+  if (rollNo) {
+    return await queryAll(
+      `SELECT id, student_roll AS "studentRoll", student_name AS "studentName", course_code AS "courseCode",
+              query_text AS "queryText", faculty_reply AS "facultyReply", status, created_at AS "createdAt", replied_at AS "repliedAt"
+       FROM marks_queries WHERE UPPER(student_roll) = ? ORDER BY created_at DESC LIMIT 100`,
+      [String(rollNo).trim().toUpperCase()]
+    );
+  }
+  return await queryAll(
+    `SELECT id, student_roll AS "studentRoll", student_name AS "studentName", course_code AS "courseCode",
+            query_text AS "queryText", faculty_reply AS "facultyReply", status, created_at AS "createdAt", replied_at AS "repliedAt"
+     FROM marks_queries ORDER BY created_at DESC LIMIT 100`
+  );
+}
+
+export async function createMarksQuery({ studentRoll, studentName, courseCode, queryText }) {
+  const id = `qry_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+  const cleanRoll = String(studentRoll).trim().toUpperCase();
+  await execute(
+    `INSERT INTO marks_queries (id, student_roll, student_name, course_code, query_text, faculty_reply, status, created_at, replied_at)
+     VALUES (?, ?, ?, ?, ?, '', 'Open', ?, NULL)`,
+    [id, cleanRoll, studentName || 'MCA Scholar', courseCode || '25MCC101', queryText, now]
+  );
+  return { id, studentRoll: cleanRoll, studentName, courseCode, queryText, facultyReply: '', status: 'Open', createdAt: now };
+}
+
+export async function replyMarksQuery(id, { facultyReply, status = 'Resolved' }) {
+  const now = new Date().toISOString();
+  await execute('UPDATE marks_queries SET faculty_reply = ?, status = ?, replied_at = ? WHERE id = ?', [facultyReply, status, now, id]);
+  return { id, facultyReply, status, repliedAt: now };
+}
+
+// --- Excel Import Batch History & Rollback ---
+export async function saveImportBatch({ courseCode, importedBy, rowCount, duplicateCount, snapshotMarks }) {
+  const id = `imp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+  await execute(
+    `INSERT INTO import_batches (id, course_code, imported_by, row_count, duplicate_count, snapshot_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, courseCode || 'ALL', importedBy || 'Faculty', Number(rowCount || 0), Number(duplicateCount || 0), JSON.stringify(snapshotMarks || {}), now]
+  );
+  return { id, courseCode, importedBy, rowCount, duplicateCount, createdAt: now };
+}
+
+export async function getImportBatches(limit = 20) {
+  return await queryAll('SELECT id, course_code AS "courseCode", imported_by AS "importedBy", row_count AS "rowCount", duplicate_count AS "duplicateCount", created_at AS "createdAt" FROM import_batches ORDER BY created_at DESC LIMIT ?', [limit]);
+}
+
+export async function rollbackImportBatch(id) {
+  const row = await queryOne('SELECT snapshot_json, course_code FROM import_batches WHERE id = ?', [id]);
+  if (!row) return null;
+  const snapshot = JSON.parse(row.snapshot_json);
+  await saveMarksState(snapshot, { updatedBy: 'Import Rollback', courseCode: row.course_code, serverTimestamp: new Date().toISOString() });
+  await execute('DELETE FROM import_batches WHERE id = ?', [id]);
+  return { rolledBackId: id, courseCode: row.course_code };
+}
+
+// --- Editable Regulation Scheme Config ---
+export async function getSchemeConfigs() {
+  const rows = await queryAll('SELECT regulation, mid_max AS "midMax", assign_max AS "assignMax", slip_max AS "slipMax", att_max AS "attMax", total_cie AS "totalCie", pass_min AS "passMin", updated_at AS "updatedAt" FROM scheme_configs ORDER BY regulation DESC');
+  if (rows.length > 0) return rows;
+  const now = new Date().toISOString();
+  const defaults = [
+    { regulation: 'R-25', midMax: 20, assignMax: 10, slipMax: 10, attMax: 5, totalCie: 45, passMin: 18, updatedAt: now },
+    { regulation: 'R-22', midMax: 20, assignMax: 10, slipMax: 5, attMax: 5, totalCie: 40, passMin: 16, updatedAt: now }
+  ];
+  for (const d of defaults) {
+    await saveSchemeConfig(d);
+  }
+  return defaults;
+}
+
+export async function saveSchemeConfig({ regulation, midMax, assignMax, slipMax, attMax, totalCie, passMin }) {
+  const now = new Date().toISOString();
+  await execute(
+    `INSERT INTO scheme_configs (regulation, mid_max, assign_max, slip_max, att_max, total_cie, pass_min, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (regulation) DO UPDATE SET
+       mid_max = excluded.mid_max, assign_max = excluded.assign_max, slip_max = excluded.slip_max,
+       att_max = excluded.att_max, total_cie = excluded.total_cie, pass_min = excluded.pass_min, updated_at = excluded.updated_at`,
+    [regulation, Number(midMax), Number(assignMax), Number(slipMax), Number(attMax), Number(totalCie), Number(passMin), now]
+  );
+  return { regulation, midMax: Number(midMax), assignMax: Number(assignMax), slipMax: Number(slipMax), attMax: Number(attMax), totalCie: Number(totalCie), passMin: Number(passMin), updatedAt: now };
 }

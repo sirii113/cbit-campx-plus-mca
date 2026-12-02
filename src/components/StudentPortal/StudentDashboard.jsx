@@ -49,6 +49,9 @@ export const StudentDashboard = () => {
   const isStudentRole = currentUser?.role === 'student';
   const [marksViewMode, setMarksViewMode] = useState('all'); // 'all' | 'theory' | 'lab'
   const [studentRemedials, setStudentRemedials] = useState([]);
+  const [studentQueries, setStudentQueries] = useState([]);
+  const [queryCourse, setQueryCourse] = useState('25MCC101');
+  const [queryText, setQueryText] = useState('');
 
   useEffect(() => {
     if (!activeStudent?.rollNo) return;
@@ -56,7 +59,32 @@ export const StudentDashboard = () => {
       .then(r => r.json())
       .then(d => { if (d?.success && Array.isArray(d.actions)) setStudentRemedials(d.actions); })
       .catch(() => {});
+    fetch(`/api/realtime/marks-queries?rollNo=${encodeURIComponent(activeStudent.rollNo)}`)
+      .then(r => r.json())
+      .then(d => { if (d?.success && Array.isArray(d.queries)) setStudentQueries(d.queries); })
+      .catch(() => {});
   }, [activeStudent?.rollNo]);
+
+  const handleRaiseQuery = async (e) => {
+    e.preventDefault();
+    if (!queryText.trim()) return;
+    try {
+      const res = await fetch('/api/realtime/marks-queries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentRoll: activeStudent.rollNo,
+          studentName: activeStudent.name,
+          courseCode: queryCourse,
+          queryText: queryText.trim()
+        })
+      }).then(r => r.json());
+      if (res?.success && res.query) {
+        setStudentQueries(prev => [res.query, ...prev]);
+        setQueryText('');
+      }
+    } catch {}
+  };
 
   // Calculate SGPAs across all 4 Semesters for this active student
   const sgpaSem1 = calculateSemesterSgpa(activeStudent.rollNo, 'sem_1', marksData, allCourses);
@@ -795,6 +823,39 @@ export const StudentDashboard = () => {
                 </div>
                 <p className="text-rose-300 font-semibold">{rem.targetShortfall}</p>
                 <p className="text-slate-300">{rem.notes} <span className="text-slate-500">({rem.assignedBy})</span></p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Student Marks Re-Check Query Workflow */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <h3 className="text-sm font-bold text-slate-900">🙋 Raise Mark Re-Check Query (Logged to Faculty HoD Inbox)</h3>
+        <form onSubmit={handleRaiseQuery} className="flex flex-col sm:flex-row gap-2">
+          <select value={queryCourse} onChange={(e) => setQueryCourse(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono">
+            {(allCourses || courses).map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
+          </select>
+          <input
+            type="text"
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            placeholder="Describe mark discrepancy (e.g. Slip Test-2 marks 4/5 not reflected)..."
+            className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs"
+          />
+          <button type="submit" className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold">
+            Submit Query
+          </button>
+        </form>
+        {studentQueries.length > 0 && (
+          <div className="divide-y divide-slate-100 text-xs pt-2">
+            {studentQueries.map(q => (
+              <div key={q.id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <div>
+                  <span className="font-bold text-indigo-700">{q.courseCode}</span>: {q.queryText}
+                  {q.facultyReply && <span className="block text-emerald-700 font-semibold">Faculty Reply: {q.facultyReply}</span>}
+                </div>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold self-start ${q.status === 'Resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>{q.status}</span>
               </div>
             ))}
           </div>

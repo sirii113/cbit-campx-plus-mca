@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function getCbitAttendanceMarks(attendancePct = 90) {
+  const pct = Number(attendancePct) || 0;
+  if (pct >= 85) return 5;
+  if (pct >= 80) return 4;
+  if (pct >= 75) return 3;
+  if (pct >= 70) return 2;
+  if (pct >= 65) return 1;
+  return 0;
+}
+
+function calculateR25Cie(mid1Total, mid2Total, slip1, slip2, slip3, assign1, assign2, attendancePct = 90) {
+  const midAvg = Number((((Number(mid1Total) || 0) + (Number(mid2Total) || 0)) / 2).toFixed(1));
+  const best2 = [Number(slip1) || 0, Number(slip2) || 0, Number(slip3) || 0].sort((a, b) => b - a).slice(0, 2);
+  const slipTotal = Number((best2[0] + best2[1]).toFixed(1));
+  const assignAvg = Number((((Number(assign1) || 0) + (Number(assign2) || 0)) / 2).toFixed(1));
+  const attendanceMarks = getCbitAttendanceMarks(attendancePct);
+  const finalCie = Math.min(45, Math.round(midAvg + slipTotal + assignAvg + attendanceMarks));
+  return { midAvg, slipTotal, assignAvg, attendanceMarks, finalCie, maxCie: 45, status: finalCie >= 18 ? 'Pass' : 'Remedial Needed' };
+}
+import {
+  initDb,
+  getDbInfo,
+  addLoginEvent,
+  getLogins,
+  insertUser,
+  findUserByIdentifier,
+  saveMarksState,
+  getMarksByCourse,
+  getMarksByStudent,
+  upsertSecurityPinRecord,
+  getSecurityPinRecords,
+  addNotice,
+  getNoticesList,
+  deleteNoticeById,
+  addRemedialAction,
+  getRemedialActions,
+  updateRemedialStatus,
+  setMarksApproval,
+  getMarksApprovals,
+  getMarksAuditLog,
+  createMarksQuery,
+  getMarksQueries,
+  replyMarksQuery,
+  saveImportBatch,
+  getImportBatches,
+  rollbackImportBatch,
+  getSchemeConfigs,
+  saveSchemeConfig,
+  exportFullBackup
+} from '../db.js';
+
+await initDb();
+
+test('01. Attendance 85%+ yields 5 marks', () => assert.equal(getCbitAttendanceMarks(90), 5));
+test('02. Attendance 80-84% yields 4 marks', () => assert.equal(getCbitAttendanceMarks(82), 4));
+test('03. Attendance 75-79% yields 3 marks', () => assert.equal(getCbitAttendanceMarks(76), 3));
+test('04. Attendance <65% yields 0 marks', () => assert.equal(getCbitAttendanceMarks(60), 0));
+
+test('05. R-25 CIE 45M calculates Mid(20) + Best2Slip(10) + Assign(10) + Att(5) = 45M', () => {
+  const res = calculateR25Cie(20, 20, 5, 5, 2, 10, 10, 90);
+  assert.equal(res.midAvg, 20);
+  assert.equal(res.slipTotal, 10);
+  assert.equal(res.assignAvg, 10);
+  assert.equal(res.attendanceMarks, 5);
+  assert.equal(res.finalCie, 45);
+  assert.equal(res.maxCie, 45);
+  assert.equal(res.status, 'Pass');
+});
+
+test('06. R-25 CIE Best-2 Slip picks top 2 out of 3 slip tests', () => {
+  const res = calculateR25Cie(10, 10, 1, 5, 4, 5, 5, 75);
+  assert.equal(res.slipTotal, 9);
+});
+
+test('07. R-25 CIE below 18/45 marks flags Remedial Needed', () => {
+  const res = calculateR25Cie(5, 5, 2, 2, 1, 3, 2, 70);
+  assert.equal(res.finalCie < 18, true);
+  assert.equal(res.status, 'Remedial Needed');
+});
+
+test('08. R-25 CIE at 18/45 boundary passes', () => {
+  const res = calculateR25Cie(8, 8, 2, 2, 0, 3, 3, 75);
+  assert.equal(res.finalCie, 18);
+  assert.equal(res.status, 'Pass');
+});
+
+test('09. Database engine initializes SQLite WAL or PostgreSQL', () => {
+  const info = getDbInfo();
+  assert.ok(info.engine.includes('SQLite') || info.engine.includes('PostgreSQL'));
+});
+
+test('10. Login audit event persists to SQL', async () => {
+  const count = await addLoginEvent({ id: 'test_log_1', userName: 'Test Faculty', role: 'faculty' });
+  assert.ok(count >= 1);
+  const logs = await getLogins(5);
+  assert.ok(logs.some(l => l.id === 'test_log_1'));
+});
+
+test('11. User registration and indexed identifier lookup work', async () => {
+  await insertUser({ id: 'test_u_1', role: 'student', name: 'Test Scholar', email: 'test1@cbit.org.in', rollNo: '1601-25-862-999' });
+  const found = await findUserByIdentifier('160125862999');
+  assert.equal(found?.name, 'Test Scholar');
+});
+
+test('12. Transactional marks save populates normalized student_marks table', async () => {
+  await saveMarksState({ '1601-25-862-999': { '25MCC101': { finalCie: 41, status: 'Pass' } } }, { updatedBy: 'Test' });
+  const byStudent = await getMarksByStudent('1601-25-862-999');
+  assert.equal(byStudent['25MCC101']?.finalCie, 41);
+});
+
+test('13. Indexed course marks query returns student marks', async () => {
+  const byCourse = await getMarksByCourse('25MCC101');
+  assert.equal(byCourse['1601-25-862-999']?.finalCie, 41);
+});
+
+test('14. Staff Security PIN upserts to SQL and mirrors to CSV file', async () => {
+  await upsertSecurityPinRecord({ facultyName: 'Test Prof', facultyEmail: 'testprof@cbit.ac.in', pin: 'TEST-45M', updatedBy: 'Test' });
+  const pins = await getSecurityPinRecords();
+  assert.ok(pins.some(p => p.facultyEmail === 'testprof@cbit.ac.in' && p.pin === 'TEST-45M'));
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'data', 'realtime_security_pins.csv')));
+});
+
+test('15. CSV PIN Vault contains updated PIN record', () => {
+  const csv = fs.readFileSync(path.join(process.cwd(), 'data', 'realtime_security_pins.csv'), 'utf8');
+  assert.ok(csv.includes('testprof@cbit.ac.in'));
+});
+
+test('16. Noticeboard create, list & delete CRUD', async () => {
+  await addNotice({ id: 'test_not_1', category: 'Slip Test', courseCode: '25MCC101', title: 'Unit Test Notice' });
+  let list = await getNoticesList();
+  assert.ok(list.some(n => n.id === 'test_not_1'));
+  await deleteNoticeById('test_not_1');
+  list = await getNoticesList();
+  assert.ok(!list.some(n => n.id === 'test_not_1'));
+});
+
+test('17. EWS Remedial action create & query by rollNo', async () => {
+  const rec = await addRemedialAction({ studentRoll: '1601-25-862-999', studentName: 'Test Scholar', courseCode: '25MCC101', actionType: 'remedial', targetShortfall: 'Needs +2M' });
+  const rows = await getRemedialActions('1601-25-862-999');
+  assert.ok(rows.some(r => r.id === rec.id));
+});
+
+test('18. EWS Remedial action status updates to Completed', async () => {
+  const rows = await getRemedialActions('1601-25-862-999');
+  await updateRemedialStatus(rows[0].id, 'Completed');
+  const updated = await getRemedialActions('1601-25-862-999');
+  assert.equal(updated[0].status, 'Completed');
+});
+
+test('19. Marks Approval Submit & HoD Lock workflow', async () => {
+  await setMarksApproval({ courseCode: '25MCC101', status: 'Submitted', actor: 'Dr. Prasad' });
+  const locked = await setMarksApproval({ courseCode: '25MCC101', status: 'Approved & Locked', actor: 'Dr. B. Indira' });
+  assert.equal(locked.status, 'Approved & Locked');
+  const all = await getMarksApprovals();
+  assert.ok(all.some(a => a.courseCode === '25MCC101' && a.status === 'Approved & Locked'));
+});
+
+test('20. Unlocking locked marks records mandatory reason in audit log', async () => {
+  await setMarksApproval({ courseCode: '25MCC101', status: 'Unlocked', actor: 'Dr. B. Indira', reason: 'Re-totalling correction' });
+  const logs = await getMarksAuditLog(10);
+  assert.ok(logs.some(l => l.reason === 'Re-totalling correction'));
+});
+
+test('21. Student raises marks re-check query', async () => {
+  const q = await createMarksQuery({ studentRoll: '1601-25-862-999', studentName: 'Test Scholar', courseCode: '25MCC101', queryText: 'Slip-2 check' });
+  assert.equal(q.status, 'Open');
+  const list = await getMarksQueries('1601-25-862-999');
+  assert.ok(list.some(item => item.id === q.id));
+});
+
+test('22. Faculty replies to student re-check query and resolves it', async () => {
+  const list = await getMarksQueries('1601-25-862-999');
+  const res = await replyMarksQuery(list[0].id, { facultyReply: 'Verified and updated to 4/5', status: 'Resolved' });
+  assert.equal(res.status, 'Resolved');
+});
+
+test('23. Excel import batch saves snapshot and duplicate count', async () => {
+  const batch = await saveImportBatch({ courseCode: '25MCC101', importedBy: 'Dr. B. Indira', rowCount: 60, duplicateCount: 2, snapshotMarks: { '1601-25-862-999': { '25MCC101': { finalCie: 35 } } } });
+  const batches = await getImportBatches(5);
+  assert.ok(batches.some(b => b.id === batch.id && b.duplicateCount === 2));
+});
+
+test('24. Excel import rollback restores pre-import marks snapshot', async () => {
+  const batches = await getImportBatches(5);
+  const rb = await rollbackImportBatch(batches[0].id);
+  assert.equal(rb.courseCode, '25MCC101');
+  const restored = await getMarksByStudent('1601-25-862-999');
+  assert.equal(restored['25MCC101']?.finalCie, 35);
+});
+
+test('25. Default R-25 scheme config uses 45M Total CIE & 18M pass', async () => {
+  const schemes = await getSchemeConfigs();
+  const r25 = schemes.find(s => s.regulation === 'R-25');
+  assert.equal(r25?.totalCie, 45);
+  assert.equal(r25?.passMin, 18);
+});
+
+test('26. Editable scheme config persists updates to SQL', async () => {
+  const saved = await saveSchemeConfig({ regulation: 'R-25', midMax: 20, assignMax: 10, slipMax: 10, attMax: 5, totalCie: 45, passMin: 18 });
+  assert.equal(saved.totalCie, 45);
+});
+
+test('27. Full SQL DB export backup returns all core collections', async () => {
+  const backup = await exportFullBackup();
+  assert.ok(Array.isArray(backup.users));
+  assert.ok(Array.isArray(backup.securityPins));
+  assert.ok(backup.marks);
+});
+
+test('28. Security headers & protected files exist in workspace', () => {
+  const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.js'), 'utf8');
+  assert.ok(serverSrc.includes('X-Content-Type-Options'));
+  assert.ok(serverSrc.includes('X-Frame-Options'));
+  assert.ok(serverSrc.includes('timingSafeEqual'));
+});

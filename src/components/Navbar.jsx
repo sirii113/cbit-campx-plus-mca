@@ -534,6 +534,18 @@ export const Navbar = () => {
             </button>
 
             <button
+              onClick={() => handleTabClick('hod-gov')}
+              className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
+                activeTab === 'hod-gov'
+                  ? 'text-white bg-indigo-600/40 border border-indigo-400/60 shadow-sm'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <ShieldAlert className="w-4 h-4 text-indigo-300" />
+              <span>🏛️ HoD Governance &amp; Lock</span>
+            </button>
+
+            <button
               onClick={() => handleTabClick('noticeboard')}
               className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
                 activeTab === 'noticeboard' 

@@ -11,7 +11,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "node server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test tests/campx_plus.test.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",

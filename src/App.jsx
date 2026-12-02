@@ -8,6 +8,7 @@ import { RiskPredictorEWS } from './components/PerformanceAnalytics/RiskPredicto
 import { PlacementReadinessDashboard } from './components/McaPlacementReadiness/PlacementReadinessDashboard';
 import { StudentDashboard } from './components/StudentPortal/StudentDashboard';
 import { CbitCoEReport } from './components/Reports/CbitCoEReport';
+import { HodGovernancePanel } from './components/Reports/HodGovernancePanel';
 import { NoticeboardPanel } from './components/Noticeboard/NoticeboardPanel';
 import { LoginAlertModal } from './components/Notifications/LoginAlertModal';
 
@@ -125,6 +126,7 @@ const MainContent = () => {
           {activeTab === 'placement' && <PlacementReadinessDashboard />}
           {activeTab === 'student-view' && <StudentDashboard />}
           {activeTab === 'coe-report' && <CbitCoEReport />}
+          {activeTab === 'hod-gov' && <HodGovernancePanel />}
           {activeTab === 'noticeboard' && <NoticeboardPanel />}
         </main>
       </div>
