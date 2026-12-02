@@ -215,14 +215,11 @@ const ADMIN_DB_KEY = process.env.ADMIN_DB_KEY || 'CBIT-HOD-ADMIN';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'CBIT-MCA-R25-HMAC-SECRET';
 
 function signAuthToken(user) {
-  const email = (user.email || '').toLowerCase();
   const isHod = Boolean(
     user.isHod ||
     user.role === 'hod' ||
     user.role === 'admin' ||
-    /hod|head of the department/i.test(user.designation || '') ||
-    email === 'b.indira@cbit.ac.in' ||
-    user.id === 'fac_indira'
+    /\b(hod|head of the department)\b/i.test(user.designation || '')
   );
   const payload = {
     id: user.id || user.email || user.rollNo,
@@ -308,14 +305,23 @@ app.post('/api/realtime/register', async (req, res) => {
       const caller = verifyAuthToken(getTokenFromReq(req));
       const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
       const isHodCaller = (adminKey && adminKey === ADMIN_DB_KEY) || Boolean(caller && (caller.isHod || caller.role === 'hod' || caller.role === 'admin'));
-      const validDefaultPins = new Set(['CBIT-MCA-2025', 'CBIT-FAC-862', 'INDIRA-HOD-01']);
+      const envPins = new Set((process.env.CBIT_STAFF_PINS || '').split(',').map(s => s.trim()).filter(Boolean));
       const existingPins = await getSecurityPinRecords();
-      const isKnownPin = enteredPin && (validDefaultPins.has(enteredPin) || existingPins.some(p => String(p.pin || '').trim() === enteredPin));
+      const isKnownPin = enteredPin && (envPins.has(enteredPin) || existingPins.some(p => String(p.pin || '').trim() === enteredPin));
       if (!isHodCaller && !isKnownPin) {
         return res.status(403).json({
           success: false,
           error: '⛔ Forbidden: Valid Staff Security PIN or HoD authorization required to register Faculty/HoD accounts.'
         });
+      }
+      if (!isHodCaller) {
+        newUser.isHod = false;
+        if (requestedRole === 'hod' || requestedRole === 'admin') {
+          return res.status(403).json({
+            success: false,
+            error: '⛔ Forbidden: Only an existing HoD or Admin can create HoD/Admin accounts.'
+          });
+        }
       }
     }
 
