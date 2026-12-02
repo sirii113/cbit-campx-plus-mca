@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
+import { PassThrough } from 'node:stream';
+import { app, signAuthToken } from '../server.js';
 
 function getCbitAttendanceMarks(attendancePct = 90) {
   const pct = Number(attendancePct) || 0;
@@ -212,11 +215,125 @@ test('27. Full SQL DB export backup returns all core collections', async () => {
   assert.ok(backup.marks);
 });
 
-test('28. Security headers, rateLimit throttling & requireFacultyOrAdmin guard active in server.js', () => {
-  const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.js'), 'utf8');
-  assert.ok(serverSrc.includes('X-Content-Type-Options'));
-  assert.ok(serverSrc.includes('X-Frame-Options'));
-  assert.ok(serverSrc.includes('timingSafeEqual'));
-  assert.ok(serverSrc.includes('requireFacultyOrAdmin'));
-  assert.ok(serverSrc.includes('rateLimit'));
+function invokeApp(expressApp, { method = 'GET', url = '/', headers = {}, body = null }) {
+  return new Promise((resolve, reject) => {
+    const socket = new PassThrough();
+    socket.remoteAddress = '127.0.0.1';
+    const req = new http.IncomingMessage(socket);
+    req.method = method;
+    req.url = url;
+    const payload = body !== null ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+    req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    if (payload) {
+      req.headers['content-type'] = 'application/json';
+      req.headers['content-length'] = String(payload.length);
+    }
+
+    const res = new http.ServerResponse(req);
+    const chunks = [];
+    res.assignSocket(socket);
+    res.write = (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      return true;
+    };
+    res.end = (chunk) => {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let json = null;
+      try { json = JSON.parse(raw); } catch {}
+      resolve({ status: res.statusCode, headers: res.getHeaders(), json, raw });
+    };
+    res.on('error', reject);
+
+    expressApp(req, res);
+    if (payload) req.push(payload);
+    req.push(null);
+  });
+}
+
+test('28. Live HTTP enforcement: HttpOnly cookies, 401/403 route guards, 423 course lock & security headers', async () => {
+  // 1. Security headers + HttpOnly cookie on login (no token in JSON body)
+  const loginRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/login',
+    body: { id: 'http_test_login', identifier: 'faculty@cbit.ac.in', role: 'faculty', userName: 'Dr. B. Indira' }
+  });
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.headers['x-content-type-options'], 'nosniff');
+  assert.equal(loginRes.headers['x-frame-options'], 'SAMEORIGIN');
+  const setCookie = String(loginRes.headers['set-cookie'] || '');
+  assert.ok(setCookie.includes('cbit_session='), 'Expected cbit_session cookie');
+  assert.ok(setCookie.toLowerCase().includes('httponly'), 'Expected HttpOnly cookie flag');
+  assert.equal(loginRes.json?.token, undefined, 'Token must not be exposed in JSON body');
+
+  const facultyCookie = `cbit_session=${signAuthToken({ id: 'FAC01', role: 'faculty', name: 'Dr. B. Indira' })}`;
+  const studentCookie = `cbit_session=${signAuthToken({ id: '1601-25-862-999', role: 'student', name: 'Test Scholar' })}`;
+
+  // 2. Unauthenticated & student refusals on protected routes
+  const unauthMarks = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks',
+    body: { courseCode: '25MCC101', marksData: {} }
+  });
+  assert.equal(unauthMarks.status, 403);
+
+  const studentMarks = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks',
+    headers: { cookie: studentCookie },
+    body: { courseCode: '25MCC101', marksData: {} }
+  });
+  assert.equal(studentMarks.status, 403);
+
+  const studentUsers = await invokeApp(app, {
+    method: 'GET',
+    url: '/api/realtime/users',
+    headers: { cookie: studentCookie }
+  });
+  assert.equal(studentUsers.status, 403);
+
+  const unauthQuery = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks-queries',
+    body: { studentRoll: '1601-25-862-999', courseCode: '25MCC101', queryText: 'Check' }
+  });
+  assert.equal(unauthQuery.status, 401);
+
+  const studentQuery = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks-queries',
+    headers: { cookie: studentCookie },
+    body: { studentRoll: '1601-25-862-999', studentName: 'Test Scholar', courseCode: '25MCC101', queryText: 'HTTP check' }
+  });
+  assert.equal(studentQuery.status, 200);
+
+  // 3. 423 Locked enforcement when course is Approved & Locked
+  await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks-approval',
+    headers: { cookie: facultyCookie },
+    body: { courseCode: '25MCC199', status: 'Approved & Locked', actor: 'Dr. B. Indira', reason: 'HTTP lock test' }
+  });
+  const lockedSave = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks',
+    headers: { cookie: facultyCookie },
+    body: { courseCode: '25MCC199', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } }, updatedBy: 'Dr. B. Indira' }
+  });
+  assert.equal(lockedSave.status, 423);
+
+  // Unlock and verify marks save succeeds
+  await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks-approval',
+    headers: { cookie: facultyCookie },
+    body: { courseCode: '25MCC199', status: 'Unlocked', actor: 'Dr. B. Indira', reason: 'HTTP unlock test' }
+  });
+  const unlockedSave = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/realtime/marks',
+    headers: { cookie: facultyCookie },
+    body: { courseCode: '25MCC199', marksData: { '1601-25-862-999': { '25MCC199': { finalCie: 40 } } }, updatedBy: 'Dr. B. Indira' }
+  });
+  assert.equal(unlockedSave.status, 200);
 });

@@ -24,7 +24,7 @@ export const RiskPredictorEWS = () => {
   const [remedialLog, setRemedialLog] = useState([]);
 
   useEffect(() => {
-    fetch('/api/realtime/remedial')
+    fetch('/api/realtime/remedial', { credentials: 'include' })
       .then(r => r.json())
       .then(d => { if (d?.success && Array.isArray(d.actions)) setRemedialLog(d.actions); })
       .catch(() => {});
@@ -72,6 +72,7 @@ export const RiskPredictorEWS = () => {
     try {
       const res = await fetch('/api/realtime/remedial', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       }).then(r => r.json());
@@ -87,6 +88,7 @@ export const RiskPredictorEWS = () => {
     try {
       await fetch(`/api/realtime/remedial/${encodeURIComponent(id)}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Completed' })
       });

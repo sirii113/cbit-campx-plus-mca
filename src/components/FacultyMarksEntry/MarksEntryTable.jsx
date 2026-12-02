@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { sounds } from '../../utils/soundEffects';
 import { VoiceMarksModal } from './VoiceMarksModal';
@@ -25,7 +25,8 @@ import {
   Sliders,
   Check,
   RefreshCw,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Lock
 } from 'lucide-react';
 
 export const MarksEntryTable = () => {
@@ -64,6 +65,20 @@ export const MarksEntryTable = () => {
   const [isCsvOpen, setIsCsvOpen] = useState(false);
   const [isBlueprintOpen, setIsBlueprintOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isCourseLocked, setIsCourseLocked] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/realtime/marks-approval', { credentials: 'include' })
+      .then(r => r.json())
+      .then(d => {
+        if (!active || !d?.success || !Array.isArray(d.approvals)) return;
+        const found = d.approvals.find(a => a.courseCode === selectedCourse?.code);
+        setIsCourseLocked(found?.status === 'Approved & Locked');
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [selectedCourse?.code]);
 
   // Quick batch fill dropdown state
   const [batchTarget, setBatchTarget] = useState('slip1');
@@ -341,13 +356,15 @@ export const MarksEntryTable = () => {
 
           <button
             type="button"
+            disabled={isCourseLocked}
             onClick={() => {
+              if (isCourseLocked) return;
               sounds.playSuccessChime();
               batchInstantFill(selectedCourse.code, 'internal1', 17);
               batchInstantFill(selectedCourse.code, 'internal2', 18);
               showToast(`Applied Senior Benchmark Baseline Curve to ${selectedCourse.code}!`, 'success');
             }}
-            className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition shadow-md shadow-purple-600/25 cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition shadow-md shadow-purple-600/25 cursor-pointer flex items-center gap-1.5"
           >
             <span>⚡ Apply Senior Curve</span>
           </button>
@@ -533,11 +550,13 @@ export const MarksEntryTable = () => {
             />
 
             <button
+              disabled={isCourseLocked}
               onClick={() => {
+                if (isCourseLocked) return;
                 sounds.playSuccessChime();
                 batchInstantFill(selectedCourse.code, batchTarget, batchScore);
               }}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-lg transition-all shadow-sm"
+              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold rounded-lg transition-all shadow-sm"
             >
               Apply to All 60 Students
             </button>
@@ -568,9 +587,19 @@ export const MarksEntryTable = () => {
         </div>
       </div>
 
+      {isCourseLocked && (
+        <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 flex items-center gap-3 shadow-sm">
+          <Lock className="w-5 h-5 text-rose-600 shrink-0" />
+          <div className="text-xs">
+            <strong className="font-black">Approved &amp; Locked by HoD:</strong> Marks for <strong>{selectedCourse.code}</strong> are finalized and read-only. An HoD must unlock this course with an audit reason before edits are permitted.
+          </div>
+        </div>
+      )}
+
       {/* Main Dynamic Table */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden">
         <div className="overflow-x-auto">
+          <fieldset disabled={isCourseLocked} className={isCourseLocked ? 'opacity-75' : ''}>
           <table className="w-full text-left text-xs">
             {/* Table Header based on active tab */}
             <thead className="bg-slate-900 text-white font-bold uppercase text-[10px] tracking-wider">
@@ -1143,6 +1172,7 @@ export const MarksEntryTable = () => {
               })}
             </tbody>
           </table>
+          </fieldset>
         </div>
       </div>
 

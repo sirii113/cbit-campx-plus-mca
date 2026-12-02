@@ -143,6 +143,7 @@ export const NoticeboardPanel = () => {
     try {
       await fetch('/api/realtime/notices', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newNotice)
       });
@@ -168,7 +169,7 @@ export const NoticeboardPanel = () => {
     setNotices(updated);
     localStorage.setItem('cbit_campx_notices', JSON.stringify(updated));
     try {
-      await fetch(`/api/realtime/notices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await fetch(`/api/realtime/notices/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
     } catch {
       // Ignore network error
     }

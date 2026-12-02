@@ -115,6 +115,7 @@ class RealtimeDatabase {
       try {
         fetch('/api/realtime/register', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(newAccount)
         }).catch(() => {});
@@ -158,14 +159,10 @@ class RealtimeDatabase {
     try {
       fetch('/api/realtime/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newEntry)
-      })
-        .then(r => r.json())
-        .then(d => {
-          if (d?.token) localStorage.setItem('cbit_auth_token', d.token);
-        })
-        .catch(() => {});
+      }).catch(() => {});
     } catch (e) {}
 
     return newEntry;
@@ -176,6 +173,7 @@ class RealtimeDatabase {
     try {
       const res = await fetch('/api/realtime/marks', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           marksData,
@@ -437,6 +435,7 @@ class RealtimeDatabase {
     try {
       const response = await fetch('/api/realtime/seniors', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ seniors, updatedBy })
       });
@@ -449,7 +448,7 @@ class RealtimeDatabase {
   // Fetch Senior Students dataset from server
   async fetchSeniorsFromServer() {
     try {
-      const response = await fetch('/api/realtime/seniors');
+      const response = await fetch('/api/realtime/seniors', { credentials: 'include' });
       return await response.json();
     } catch (e) {
       return { success: false, error: e.message };

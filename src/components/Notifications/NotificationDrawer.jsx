@@ -22,8 +22,8 @@ export const NotificationDrawer = ({ isOpen, onClose }) => {
     setIsRefreshing(true);
     try {
       const [loginsRes, usersRes] = await Promise.all([
-        fetch('/api/realtime/logins').then(r => r.json()).catch(() => null),
-        fetch('/api/realtime/users').then(r => r.json()).catch(() => null)
+        fetch('/api/realtime/logins', { credentials: 'include' }).then(r => r.json()).catch(() => null),
+        fetch('/api/realtime/users', { credentials: 'include' }).then(r => r.json()).catch(() => null)
       ]);
       if (loginsRes?.success && Array.isArray(loginsRes.logins)) {
         setServerLogins(loginsRes.logins);

@@ -55,11 +55,11 @@ export const StudentDashboard = () => {
 
   useEffect(() => {
     if (!activeStudent?.rollNo) return;
-    fetch(`/api/realtime/remedial?rollNo=${encodeURIComponent(activeStudent.rollNo)}`)
+    fetch(`/api/realtime/remedial?rollNo=${encodeURIComponent(activeStudent.rollNo)}`, { credentials: 'include' })
       .then(r => r.json())
       .then(d => { if (d?.success && Array.isArray(d.actions)) setStudentRemedials(d.actions); })
       .catch(() => {});
-    fetch(`/api/realtime/marks-queries?rollNo=${encodeURIComponent(activeStudent.rollNo)}`)
+    fetch(`/api/realtime/marks-queries?rollNo=${encodeURIComponent(activeStudent.rollNo)}`, { credentials: 'include' })
       .then(r => r.json())
       .then(d => { if (d?.success && Array.isArray(d.queries)) setStudentQueries(d.queries); })
       .catch(() => {});
@@ -71,6 +71,7 @@ export const StudentDashboard = () => {
     try {
       const res = await fetch('/api/realtime/marks-queries', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentRoll: activeStudent.rollNo,

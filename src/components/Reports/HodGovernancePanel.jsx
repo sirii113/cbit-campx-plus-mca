@@ -29,19 +29,19 @@ export const HodGovernancePanel = () => {
   const [securityInfo, setSecurityInfo] = useState(null);
 
   const loadAll = () => {
-    fetch('/api/realtime/marks-approval').then(r => r.json()).then(d => {
+    fetch('/api/realtime/marks-approval', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d?.success) {
         setApprovals(d.approvals || []);
         setAuditLog(d.auditLog || []);
       }
     }).catch(() => {});
-    fetch('/api/realtime/marks-queries').then(r => r.json()).then(d => {
+    fetch('/api/realtime/marks-queries', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d?.success) setQueries(d.queries || []);
     }).catch(() => {});
-    fetch('/api/realtime/schemes').then(r => r.json()).then(d => {
+    fetch('/api/realtime/schemes', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d?.success) setSchemes(d.schemes || []);
     }).catch(() => {});
-    fetch('/api/realtime/import-batches').then(r => r.json()).then(d => {
+    fetch('/api/realtime/import-batches', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d?.success) setBatches(d.batches || []);
     }).catch(() => {});
   };
@@ -53,8 +53,7 @@ export const HodGovernancePanel = () => {
   const currentApproval = approvals.find(a => a.courseCode === selectedCourseCode) || { status: 'Draft' };
 
   const getAuthHeaders = () => ({
-    'Content-Type': 'application/json',
-    'x-cbit-auth-token': localStorage.getItem('cbit_auth_token') || ''
+    'Content-Type': 'application/json'
   });
 
   const handleApprovalAction = async (status) => {
@@ -64,6 +63,7 @@ export const HodGovernancePanel = () => {
     }
     const res = await fetch('/api/realtime/marks-approval', {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders(),
       body: JSON.stringify({
         courseCode: selectedCourseCode,
@@ -86,6 +86,7 @@ export const HodGovernancePanel = () => {
     if (!text) return;
     await fetch(`/api/realtime/marks-queries/${encodeURIComponent(id)}`, {
       method: 'PATCH',
+      credentials: 'include',
       headers: getAuthHeaders(),
       body: JSON.stringify({ facultyReply: text, status: 'Resolved' })
     });
@@ -99,6 +100,7 @@ export const HodGovernancePanel = () => {
     const updated = { ...scheme, totalCie: total };
     await fetch('/api/realtime/schemes', {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders(),
       body: JSON.stringify(updated)
     });
@@ -109,6 +111,7 @@ export const HodGovernancePanel = () => {
   const handleRollbackBatch = async (id) => {
     const res = await fetch(`/api/realtime/import-batches/${encodeURIComponent(id)}/rollback`, {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders()
     }).then(r => r.json()).catch(() => null);
     if (res?.success) {

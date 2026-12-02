@@ -79,15 +79,40 @@ function rateLimit(maxRequests = 120, windowMs = 60000) {
 }
 app.use('/api/realtime', rateLimit(150, 60000));
 
+function getTokenFromReq(req) {
+  const headerTok = (req.headers['x-cbit-auth-token'] || '').trim();
+  if (headerTok) return headerTok;
+  const cookieHdr = req.headers.cookie || '';
+  const match = cookieHdr.split(';').map(s => s.trim()).find(s => s.startsWith('cbit_session='));
+  return match ? decodeURIComponent(match.slice('cbit_session='.length)) : '';
+}
+
+function setSessionCookie(res, token) {
+  res.setHeader('Set-Cookie', `cbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+}
+
+function requireAuth(req, res, next) {
+  const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
+  if (adminKey && adminKey === ADMIN_DB_KEY) {
+    req.authUser = { id: 'admin', role: 'faculty', email: 'admin@cbit.ac.in' };
+    return next();
+  }
+  const decoded = verifyAuthToken(getTokenFromReq(req));
+  if (!decoded) {
+    return res.status(401).json({ success: false, error: '⛔ Unauthorized: Please sign in to access this endpoint.' });
+  }
+  req.authUser = decoded;
+  next();
+}
+
 function requireFacultyOrAdmin(req, res, next) {
   const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
   if (adminKey && adminKey === ADMIN_DB_KEY) return next();
-  const token = (req.headers['x-cbit-auth-token'] || '').trim();
-  const decoded = verifyAuthToken(token);
+  const decoded = verifyAuthToken(getTokenFromReq(req));
   if (!decoded || decoded.role !== 'faculty') {
     return res.status(403).json({
       success: false,
-      error: '⛔ Forbidden: Valid Faculty HMAC session token or Admin key required.'
+      error: '⛔ Forbidden: Valid Faculty session or Admin key required.'
     });
   }
   req.authUser = decoded;
@@ -165,16 +190,21 @@ app.post('/api/realtime/login', async (req, res) => {
       role: loginEvent.role || 'student',
       email: loginEvent.identifier || ''
     });
+    setSessionCookie(res, token);
     res.json({
       success: true,
       message: 'Login successfully written to CBIT SQL Database',
       loginId: loginEvent.id,
-      token,
       totalLoginsRecorded
     });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+app.post('/api/realtime/logout', (req, res) => {
+  res.setHeader('Set-Cookie', 'cbit_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.json({ success: true });
 });
 
 // 3. Real-Time Database: Store New User Account Registration (Salted scrypt password hash)
@@ -199,11 +229,11 @@ app.post('/api/realtime/register', async (req, res) => {
     }
     const totalRegistered = await insertUser(newUser);
     const token = signAuthToken(newUser);
+    setSessionCookie(res, token);
     res.json({
       success: true,
       message: 'New user account successfully accepted and registered in SQL Database',
       userId: newUser.id,
-      token,
       totalRegistered
     });
   } catch (error) {
@@ -211,8 +241,8 @@ app.post('/api/realtime/register', async (req, res) => {
   }
 });
 
-// 4. Retrieve All Logins
-app.get('/api/realtime/logins', async (req, res) => {
+// 4. Retrieve All Logins (Faculty/Admin Only)
+app.get('/api/realtime/logins', requireFacultyOrAdmin, async (req, res) => {
   try {
     const logins = await getLogins(200);
     res.json({ success: true, count: logins.length, logins });
@@ -221,8 +251,8 @@ app.get('/api/realtime/logins', async (req, res) => {
   }
 });
 
-// 5. Retrieve All Registered Users (sanitized — never expose password hashes)
-app.get('/api/realtime/users', async (req, res) => {
+// 5. Retrieve All Registered Users (Faculty/Admin Only — sanitized)
+app.get('/api/realtime/users', requireFacultyOrAdmin, async (req, res) => {
   try {
     const users = await getAllSafeUsers();
     res.json({ success: true, count: users.length, users });
@@ -231,10 +261,21 @@ app.get('/api/realtime/users', async (req, res) => {
   }
 });
 
-// 6. Real-Time Marks Sync: Save marks updated by any faculty member
-app.post('/api/realtime/marks', async (req, res) => {
+// 6. Real-Time Marks Sync: Save marks (Faculty/Admin Only + Enforces HoD Lock)
+app.post('/api/realtime/marks', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { marksData, updatedBy, facultyTitle, courseCode, updateSource } = req.body;
+    if (courseCode) {
+      const approvals = await getMarksApprovals();
+      const lockState = approvals.find(a => a.courseCode === String(courseCode).trim().toUpperCase());
+      if (lockState && lockState.status === 'Approved & Locked') {
+        return res.status(423).json({
+          success: false,
+          locked: true,
+          error: `🔒 Locked: ${courseCode} is Approved & Locked by HoD. Unlock with a mandatory reason in HoD Governance before editing.`
+        });
+      }
+    }
     const meta = {
       updatedBy: updatedBy || 'Faculty Member',
       facultyTitle: facultyTitle || 'Sir',
@@ -348,14 +389,15 @@ app.post('/api/realtime/verify-login', async (req, res) => {
 
     const { password: _p, passwordHash: _ph, ...safeUser } = match;
     const token = signAuthToken(safeUser);
-    return res.json({ success: true, found: true, valid: true, token, user: safeUser });
+    setSessionCookie(res, token);
+    return res.json({ success: true, found: true, valid: true, user: safeUser });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
 
 app.get('/api/realtime/verify-token', (req, res) => {
-  const token = (req.headers['x-cbit-auth-token'] || '').trim();
+  const token = getTokenFromReq(req);
   const decoded = verifyAuthToken(token);
   if (!decoded) {
     return res.status(401).json({ success: false, valid: false, error: 'Invalid or expired session token.' });
@@ -457,8 +499,8 @@ app.post('/api/realtime/security-pins', async (req, res) => {
   }
 });
 
-// 10. Real-Time Seniors Sync: Save or bulk update senior batch dataset
-app.post('/api/realtime/seniors', async (req, res) => {
+// 10. Real-Time Seniors Sync: Save or bulk update senior batch dataset (Faculty/Admin Only)
+app.post('/api/realtime/seniors', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { seniors, updatedBy } = req.body;
     if (!Array.isArray(seniors)) {
@@ -497,7 +539,7 @@ app.get('/api/realtime/notices', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/notices', async (req, res) => {
+app.post('/api/realtime/notices', requireFacultyOrAdmin, async (req, res) => {
   try {
     const notice = req.body;
     if (!notice || !notice.title) {
@@ -510,7 +552,7 @@ app.post('/api/realtime/notices', async (req, res) => {
   }
 });
 
-app.delete('/api/realtime/notices/:id', async (req, res) => {
+app.delete('/api/realtime/notices/:id', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const count = await deleteNoticeById(id);
@@ -547,10 +589,11 @@ app.post('/api/realtime/restore', async (req, res) => {
   }
 });
 
-// 14. EWS Mentoring & Remedial Action Tracker (Persisted in SQL)
-app.get('/api/realtime/remedial', async (req, res) => {
+// 14. EWS Mentoring & Remedial Action Tracker (Auth Protected)
+app.get('/api/realtime/remedial', requireAuth, async (req, res) => {
   try {
-    const roll = (req.query.rollNo || '').toString();
+    const requestedRoll = (req.query.rollNo || '').toString();
+    const roll = req.authUser.role === 'student' ? (req.authUser.id || requestedRoll) : requestedRoll;
     const actions = await getRemedialActions(roll);
     res.json({ success: true, count: actions.length, actions });
   } catch (error) {
@@ -558,7 +601,7 @@ app.get('/api/realtime/remedial', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/remedial', async (req, res) => {
+app.post('/api/realtime/remedial', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { studentRoll, studentName, courseCode, actionType, targetShortfall, notes, assignedBy } = req.body;
     if (!studentRoll) {
@@ -571,7 +614,7 @@ app.post('/api/realtime/remedial', async (req, res) => {
   }
 });
 
-app.patch('/api/realtime/remedial/:id', async (req, res) => {
+app.patch('/api/realtime/remedial/:id', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { status } = req.body;
     await updateRemedialStatus(req.params.id, status || 'Completed');
@@ -581,8 +624,8 @@ app.patch('/api/realtime/remedial/:id', async (req, res) => {
   }
 });
 
-// 15. Marks Approval, Lock & Audit Log
-app.get('/api/realtime/marks-approval', async (req, res) => {
+// 15. Marks Approval, Lock & Audit Log (Faculty/Admin Only)
+app.get('/api/realtime/marks-approval', requireFacultyOrAdmin, async (req, res) => {
   try {
     const approvals = await getMarksApprovals();
     const auditLog = await getMarksAuditLog(50);
@@ -605,10 +648,11 @@ app.post('/api/realtime/marks-approval', requireFacultyOrAdmin, async (req, res)
   }
 });
 
-// 16. Student Marks Re-Check Query Workflow
-app.get('/api/realtime/marks-queries', async (req, res) => {
+// 16. Student Marks Re-Check Query Workflow (Auth Protected)
+app.get('/api/realtime/marks-queries', requireAuth, async (req, res) => {
   try {
-    const rollNo = (req.query.rollNo || '').toString();
+    const requestedRoll = (req.query.rollNo || '').toString();
+    const rollNo = req.authUser.role === 'student' ? (req.authUser.id || requestedRoll) : requestedRoll;
     const queries = await getMarksQueries(rollNo);
     res.json({ success: true, count: queries.length, queries });
   } catch (error) {
@@ -616,7 +660,7 @@ app.get('/api/realtime/marks-queries', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/marks-queries', async (req, res) => {
+app.post('/api/realtime/marks-queries', requireAuth, async (req, res) => {
   try {
     const { studentRoll, studentName, courseCode, queryText } = req.body;
     if (!studentRoll || !queryText) {
@@ -639,8 +683,8 @@ app.patch('/api/realtime/marks-queries/:id', requireFacultyOrAdmin, async (req, 
   }
 });
 
-// 17. Excel Import Batch History & Rollback (Undo)
-app.get('/api/realtime/import-batches', async (req, res) => {
+// 17. Excel Import Batch History & Rollback (Faculty/Admin Only)
+app.get('/api/realtime/import-batches', requireFacultyOrAdmin, async (req, res) => {
   try {
     const batches = await getImportBatches(20);
     res.json({ success: true, batches });
@@ -669,7 +713,7 @@ app.post('/api/realtime/import-batches/:id/rollback', requireFacultyOrAdmin, asy
 });
 
 // 18. Editable Regulation Scheme Config & Security Headers Check
-app.get('/api/realtime/schemes', async (req, res) => {
+app.get('/api/realtime/schemes', requireAuth, async (req, res) => {
   try {
     const schemes = await getSchemeConfigs();
     res.json({ success: true, schemes });
@@ -743,9 +787,14 @@ function startServer(portIndex = 0) {
   });
 }
 
-initDb()
-  .then(() => startServer(0))
-  .catch((err) => {
-    console.error('[CBIT DB Init Error]:', err);
-    process.exit(1);
-  });
+export { app, initDb, signAuthToken };
+
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+if (isMainModule) {
+  initDb()
+    .then(() => startServer(0))
+    .catch((err) => {
+      console.error('[CBIT DB Init Error]:', err);
+      process.exit(1);
+    });
+}
