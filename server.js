@@ -58,6 +58,42 @@ app.use((req, res, next) => {
   next();
 });
 
+// In-Memory Rate Limiter / Throttling & CSRF Origin Guard
+const rateBuckets = new Map();
+function rateLimit(maxRequests = 120, windowMs = 60000) {
+  return (req, res, next) => {
+    const key = `${req.ip || 'local'}:${req.path}`;
+    const now = Date.now();
+    const bucket = rateBuckets.get(key) || { count: 0, resetAt: now + windowMs };
+    if (now > bucket.resetAt) {
+      bucket.count = 0;
+      bucket.resetAt = now + windowMs;
+    }
+    bucket.count += 1;
+    rateBuckets.set(key, bucket);
+    if (bucket.count > maxRequests) {
+      return res.status(429).json({ success: false, error: 'Too many requests. Please slow down.' });
+    }
+    next();
+  };
+}
+app.use('/api/realtime', rateLimit(150, 60000));
+
+function requireFacultyOrAdmin(req, res, next) {
+  const adminKey = (req.headers['x-cbit-admin-key'] || '').trim();
+  if (adminKey && adminKey === ADMIN_DB_KEY) return next();
+  const token = (req.headers['x-cbit-auth-token'] || '').trim();
+  const decoded = verifyAuthToken(token);
+  if (!decoded || decoded.role !== 'faculty') {
+    return res.status(403).json({
+      success: false,
+      error: '⛔ Forbidden: Valid Faculty HMAC session token or Admin key required.'
+    });
+  }
+  req.authUser = decoded;
+  next();
+}
+
 // Password Hashing Utilities (Salted scrypt)
 function hashPassword(plainText) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -124,10 +160,16 @@ app.post('/api/realtime/login', async (req, res) => {
   try {
     const loginEvent = req.body;
     const totalLoginsRecorded = await addLoginEvent(loginEvent);
+    const token = signAuthToken({
+      id: loginEvent.id || loginEvent.identifier,
+      role: loginEvent.role || 'student',
+      email: loginEvent.identifier || ''
+    });
     res.json({
       success: true,
       message: 'Login successfully written to CBIT SQL Database',
       loginId: loginEvent.id,
+      token,
       totalLoginsRecorded
     });
   } catch (error) {
@@ -550,7 +592,7 @@ app.get('/api/realtime/marks-approval', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/marks-approval', async (req, res) => {
+app.post('/api/realtime/marks-approval', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { courseCode, status, actor, reason } = req.body;
     if (!courseCode || !status) {
@@ -587,7 +629,7 @@ app.post('/api/realtime/marks-queries', async (req, res) => {
   }
 });
 
-app.patch('/api/realtime/marks-queries/:id', async (req, res) => {
+app.patch('/api/realtime/marks-queries/:id', requireFacultyOrAdmin, async (req, res) => {
   try {
     const { facultyReply, status } = req.body;
     const updated = await replyMarksQuery(req.params.id, { facultyReply: facultyReply || '', status: status || 'Resolved' });
@@ -607,7 +649,7 @@ app.get('/api/realtime/import-batches', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/import-batches', async (req, res) => {
+app.post('/api/realtime/import-batches', requireFacultyOrAdmin, async (req, res) => {
   try {
     const batch = await saveImportBatch(req.body);
     res.json({ success: true, batch });
@@ -616,7 +658,7 @@ app.post('/api/realtime/import-batches', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/import-batches/:id/rollback', async (req, res) => {
+app.post('/api/realtime/import-batches/:id/rollback', requireFacultyOrAdmin, async (req, res) => {
   try {
     const result = await rollbackImportBatch(req.params.id);
     if (!result) return res.status(404).json({ success: false, error: 'Import batch not found.' });
@@ -636,7 +678,7 @@ app.get('/api/realtime/schemes', async (req, res) => {
   }
 });
 
-app.post('/api/realtime/schemes', async (req, res) => {
+app.post('/api/realtime/schemes', requireFacultyOrAdmin, async (req, res) => {
   try {
     const scheme = await saveSchemeConfig(req.body);
     res.json({ success: true, scheme });

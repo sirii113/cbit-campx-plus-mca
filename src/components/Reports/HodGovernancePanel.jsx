@@ -52,6 +52,11 @@ export const HodGovernancePanel = () => {
 
   const currentApproval = approvals.find(a => a.courseCode === selectedCourseCode) || { status: 'Draft' };
 
+  const getAuthHeaders = () => ({
+    'Content-Type': 'application/json',
+    'x-cbit-auth-token': localStorage.getItem('cbit_auth_token') || ''
+  });
+
   const handleApprovalAction = async (status) => {
     if (status === 'Unlocked' && !unlockReason.trim()) {
       showToast('Please enter a mandatory reason to unlock approved marks.', 'error');
@@ -59,7 +64,7 @@ export const HodGovernancePanel = () => {
     }
     const res = await fetch('/api/realtime/marks-approval', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({
         courseCode: selectedCourseCode,
         status,
@@ -71,6 +76,8 @@ export const HodGovernancePanel = () => {
       setUnlockReason('');
       loadAll();
       showToast(`Course ${selectedCourseCode} marked as ${status} (Audit Logged).`, 'success');
+    } else if (res?.error) {
+      showToast(res.error, 'error');
     }
   };
 
@@ -79,7 +86,7 @@ export const HodGovernancePanel = () => {
     if (!text) return;
     await fetch(`/api/realtime/marks-queries/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ facultyReply: text, status: 'Resolved' })
     });
     setReplyText(prev => ({ ...prev, [id]: '' }));
@@ -92,7 +99,7 @@ export const HodGovernancePanel = () => {
     const updated = { ...scheme, totalCie: total };
     await fetch('/api/realtime/schemes', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(updated)
     });
     loadAll();
@@ -100,7 +107,10 @@ export const HodGovernancePanel = () => {
   };
 
   const handleRollbackBatch = async (id) => {
-    const res = await fetch(`/api/realtime/import-batches/${encodeURIComponent(id)}/rollback`, { method: 'POST' }).then(r => r.json()).catch(() => null);
+    const res = await fetch(`/api/realtime/import-batches/${encodeURIComponent(id)}/rollback`, {
+      method: 'POST',
+      headers: getAuthHeaders()
+    }).then(r => r.json()).catch(() => null);
     if (res?.success) {
       loadAll();
       showToast('Excel import batch rolled back cleanly!', 'success');

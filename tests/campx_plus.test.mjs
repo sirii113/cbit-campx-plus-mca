@@ -212,9 +212,11 @@ test('27. Full SQL DB export backup returns all core collections', async () => {
   assert.ok(backup.marks);
 });
 
-test('28. Security headers & protected files exist in workspace', () => {
+test('28. Security headers, rateLimit throttling & requireFacultyOrAdmin guard active in server.js', () => {
   const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.js'), 'utf8');
   assert.ok(serverSrc.includes('X-Content-Type-Options'));
   assert.ok(serverSrc.includes('X-Frame-Options'));
   assert.ok(serverSrc.includes('timingSafeEqual'));
+  assert.ok(serverSrc.includes('requireFacultyOrAdmin'));
+  assert.ok(serverSrc.includes('rateLimit'));
 });

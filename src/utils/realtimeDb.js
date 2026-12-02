@@ -160,7 +160,12 @@ class RealtimeDatabase {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newEntry)
-      }).catch(() => {});
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (d?.token) localStorage.setItem('cbit_auth_token', d.token);
+        })
+        .catch(() => {});
     } catch (e) {}
 
     return newEntry;
