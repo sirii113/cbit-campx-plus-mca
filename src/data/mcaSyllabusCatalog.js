@@ -12,7 +12,7 @@ export const MCA_REGULATIONS = [
     academicBatch: "2025-26 Onwards",
     prefix: "25MCC",
     cieScheme: {
-      theory: "Continuous Internal Evaluation (CIE): 40 Marks + Semester End Examination (SEE): 60 Marks (3 Hours)",
+      theory: "Continuous Internal Evaluation (CIE): 45 Marks + Semester End Examination (SEE): 55 Marks (3 Hours)",
       lab: "Continuous Internal Evaluation (CIE): 50 Marks + Semester End Examination (SEE): 50 Marks",
       totalCredits: 90
     },
@@ -88,7 +88,7 @@ export const MCA_REGULATIONS = [
     academicBatch: "2023-24 & 2024-25",
     prefix: "23MCC",
     cieScheme: {
-      theory: "Continuous Internal Evaluation (CIE): 40 Marks + Semester End Examination (SEE): 60 Marks (3 Hours)",
+      theory: "Continuous Internal Evaluation (CIE): 45 Marks + Semester End Examination (SEE): 55 Marks (3 Hours)",
       lab: "Continuous Internal Evaluation (CIE): 50 Marks + Semester End Examination (SEE): 50 Marks",
       totalCredits: 88
     },
@@ -161,7 +161,7 @@ export const MCA_REGULATIONS = [
     academicBatch: "2020-21 to 2022-23",
     prefix: "20MCC",
     cieScheme: {
-      theory: "Continuous Internal Evaluation (CIE): 40 Marks + Semester End Examination (SEE): 60 Marks (3 Hours)",
+      theory: "Continuous Internal Evaluation (CIE): 45 Marks + Semester End Examination (SEE): 55 Marks (3 Hours)",
       lab: "Continuous Internal Evaluation (CIE): 50 Marks + Semester End Examination (SEE): 50 Marks",
       totalCredits: 86
     },
