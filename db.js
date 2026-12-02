@@ -241,31 +241,10 @@ async function seedFromLegacyJson() {
     }
   }
 
-  // Seed security pins
+  // Ensure security pins CSV exists (never seed hardcoded default PINs)
   const secCount = await queryOne('SELECT COUNT(*) AS cnt FROM security_pins');
   if (Number(secCount?.cnt || 0) === 0) {
-    const legacySec = readJsonSafe('realtime_security_pins.json', [
-      {
-        id: 'sec_pin_01',
-        facultyName: 'Dr. B. Indira (HoD)',
-        facultyEmail: 'b.indira@cbit.ac.in',
-        pin: 'CBIT-FAC-2025',
-        role: 'HoD / Admin',
-        action: 'System Init',
-        updatedBy: 'System Init',
-        updatedAt: now
-      },
-      {
-        id: 'sec_pin_02',
-        facultyName: 'CBIT MCA Department Staff',
-        facultyEmail: 'mca_dept@cbit.ac.in',
-        pin: '1601-FAC',
-        role: 'Faculty',
-        action: 'System Init',
-        updatedBy: 'System Init',
-        updatedAt: now
-      }
-    ]);
+    const legacySec = readJsonSafe('realtime_security_pins.json', []);
     for (const rec of legacySec) {
       await upsertSecurityPinRecord(rec, false);
     }
