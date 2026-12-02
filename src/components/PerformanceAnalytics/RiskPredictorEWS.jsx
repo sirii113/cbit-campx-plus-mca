@@ -59,7 +59,7 @@ export const RiskPredictorEWS = () => {
   const handleConfirmAction = async () => {
     const riskObj = computeStudentRisk(selectedActionStudent, marksData, selectedCourseCode);
     const cieVal = Number(riskObj?.cieTotal ?? 0);
-    const shortfall = cieVal < 16 ? `Needs +${(16 - cieVal).toFixed(1)}M to reach 16/40 CIE` : 'Maintain >= 75% Attendance';
+    const shortfall = cieVal < 18 ? `Needs +${(18 - cieVal).toFixed(1)}M to reach 18/45 CIE` : 'Maintain >= 75% Attendance';
     const payload = {
       studentRoll: selectedActionStudent.rollNo,
       studentName: selectedActionStudent.name,

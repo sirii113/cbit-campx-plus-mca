@@ -5,12 +5,12 @@ const COMPARISONS = [
   {
     feature: 'R-25 CIE Best-2 Slip Test Auto-Engine',
     campx: 'Static manual marks display only',
-    campxPlus: 'Live auto-calculation of Mid (20M) + Assign (10M) + Best-2 Slip (5M) + Att (5M) = 40M'
+    campxPlus: 'Live auto-calculation of Mid (20M) + Assign (10M) + Best-2 Slip (10M) + Att (5M) = 45M'
   },
   {
     feature: 'Early Warning & SQL Remedial Tracker',
     campx: 'No backlog prediction or mentoring log',
-    campxPlus: 'Flags <16M / <75% risk tiers & persists Faculty Remedial Plans in SQLite/Postgres'
+    campxPlus: 'Flags <18M / <75% risk tiers & persists Faculty Remedial Plans in SQLite/Postgres'
   },
   {
     feature: 'Student 360° & What-If SGPA Simulator',

@@ -303,7 +303,7 @@ class RealtimeDatabase {
         messages: [
           `Logged into CBIT Real-Time Database at ${time} via Gandipet Campus Gateway.`,
           `R-25 Autonomous Syllabus: All courses assigned to 25MCC series (25MCC101 - 25MCC115).`,
-          `CBIT Scheme: Mid Avg (20M) + Assign Avg (10M) + Best-2 Slip Avg (5M) + Attendance (5M) = 40M Total CIE.`
+          `CBIT Scheme: Mid Avg (20M) + Assign Avg (10M) + Best-2 Slip (10M) + Attendance (5M) = 45M Total CIE.`
         ]
       };
     } else {

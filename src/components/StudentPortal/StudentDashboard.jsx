@@ -781,7 +781,7 @@ export const StudentDashboard = () => {
         </div>
         {studentRemedials.length === 0 ? (
           <p className="text-xs text-slate-300">
-            No remedial alerts assigned. Keep maintaining &ge; 16/40 Theory CIE and &ge; 75% attendance.
+            No remedial alerts assigned. Keep maintaining &ge; 18/45 Theory CIE and &ge; 75% attendance.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

@@ -16,7 +16,7 @@ export const CBIT_INFO = {
   cohortName: "CBIT MCA 2024 Senior Batch",
   rollPrefix: "1601-24-862",
   regulation: "R-25 Autonomous Syllabus",
-  cieSchemeDescription: "CBIT Official CIE: Mid Avg (20M) + Assign Avg (10M) + Best-2 Slip Tests Avg (5M) + Attendance (5M) = 40M Total CIE (SEE: 60M)",
+  cieSchemeDescription: "CBIT Official CIE: Mid Avg (20M) + Assign Avg (10M) + Best-2 Slip Tests (10M) + Attendance (5M) = 45M Total CIE (SEE: 55M)",
   coeHeader: "CONTROLLER OF EXAMINATIONS - CONTINUOUS INTERNAL EVALUATION (CIE) REPORT (MCA 2024 BATCH)"
 };
 
@@ -207,8 +207,8 @@ export const COURSES = ALL_COURSES;
 // Authentic CBIT MCA 2024 Senior Batch Scholars (1601-24-862-001 through 060)
 export const MCA_STUDENTS = MCA_SENIORS_STUDENTS;
 
-// Helper to calculate Official CBIT CIE (40 Marks Theory):
-// Mid Average (20M) + Assignment Average (10M) + Best-2 Slip Tests Avg (5M) + Attendance (5M) = 40M Max CIE
+// Helper to calculate Official CBIT CIE (45 Marks Theory):
+// Mid Average (20M) + Assignment Average (10M) + Best-2 Slip Tests Sum (10M) + Attendance (5M) = 45M Max CIE
 export function getCbitAttendanceMarks(attendancePct = 90) {
   const pct = Number(attendancePct) || 0;
   if (pct >= 85) return 5;
@@ -228,7 +228,7 @@ export function calculateR25Cie(mid1Total, mid2Total, slip1, slip2, slip3, assig
   const s2 = Number(slip2) || 0; // max 5
   const s3 = Number(slip3) || 0; // max 5
   const best2 = [s1, s2, s3].sort((a, b) => b - a).slice(0, 2);
-  const slipTotal = Number(((best2[0] + best2[1]) / 2).toFixed(1)); // Best-2 Slip Avg (max 5)
+  const slipTotal = Number((best2[0] + best2[1]).toFixed(1)); // Best-2 Slip Sum (max 10)
 
   const a1 = Number(assign1) || 0; // max 10
   const a2 = Number(assign2) || 0; // max 10
@@ -236,9 +236,9 @@ export function calculateR25Cie(mid1Total, mid2Total, slip1, slip2, slip3, assig
 
   const attendanceMarks = getCbitAttendanceMarks(attendancePct); // max 5
 
-  const finalCie = Math.min(40, Math.round(midAvg + slipTotal + assignAvg + attendanceMarks)); // max 40
-  const maxCie = 40;
-  const status = finalCie >= 16 ? "Pass" : "Remedial Needed";
+  const finalCie = Math.min(45, Math.round(midAvg + slipTotal + assignAvg + attendanceMarks)); // max 45
+  const maxCie = 45;
+  const status = finalCie >= 18 ? "Pass" : "Remedial Needed";
 
   return {
     midAvg,
