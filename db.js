@@ -241,14 +241,7 @@ async function seedFromLegacyJson() {
     }
   }
 
-  // Ensure security pins CSV exists (never seed hardcoded default PINs)
-  const secCount = await queryOne('SELECT COUNT(*) AS cnt FROM security_pins');
-  if (Number(secCount?.cnt || 0) === 0) {
-    const legacySec = readJsonSafe('realtime_security_pins.json', []);
-    for (const rec of legacySec) {
-      await upsertSecurityPinRecord(rec, false);
-    }
-  }
+  // Ensure security pins CSV exists (never seed default or legacy JSON PINs)
   const allSec = await getSecurityPinRecords();
   writeSecurityPinsCsv(allSec);
 
